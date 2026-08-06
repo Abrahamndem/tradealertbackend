@@ -1,0 +1,23 @@
+[build.provider]
+# Use the Uvicorn buildpack for Python/FastAPI apps
+# Nixpacks will auto-detect this, but we can be explicit if needed
+
+[build.environment]
+# Set any build-time environment variables if needed
+# For example, to ensure we use a specific Python version:
+# PYTHON_VERSION = "3.11"
+
+[start]
+# Command to start the application
+# Nixpacks should auto-detect uvicorn main:app, but we can specify explicitly
+command = "uvicorn main:app --host 0.0.0.0 --port $PORT"
+
+# Optional: specify the working directory if not the root
+# chdir = "./backend"
+
+[deploy]
+# Optional: health check configuration
+healthcheck.path = "/health"
+healthcheck.interval = 10
+healthcheck.timeout = 2
+healthcheck.retries = 10
