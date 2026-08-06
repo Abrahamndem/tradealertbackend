@@ -34,7 +34,6 @@ async def lifespan(app: FastAPI):
     # Initialize Firebase Cloud Messaging
     try:
         from engine.notification_engine import notification_engine
-        from config import settings
         if settings.firebase_credentials_path:
             notification_engine.initialize(settings.firebase_credentials_path)
             logger.info(f"Notification engine initialized with credentials from {settings.firebase_credentials_path}")
