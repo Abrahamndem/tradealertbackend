@@ -1,0 +1,331 @@
+"""Binance API client for fetching real market data."""
+
+import httpx
+import logging
+import json
+from typing import List, Dict, Optional, Callable
+from datetime import datetime
+import time
+import asyncio
+import websockets
+from config import settings
+
+logger = logging.getLogger("alarttrade.binance")
+
+
+class BinanceClient:
+    """Client for Binance public API endpoints (no API key needed for market data)."""
+
+    def __init__(self):
+        self.base_url = settings.binance_base_url
+        self.ws_url = settings.binance_ws_url
+        self._client = httpx.AsyncClient(timeout=30.0)
+        self._ws_connections = {}  # Store active WebSocket connections
+        self._ws_listeners = {}    # Store message listeners for each subscription
+        self._ws_listener_tasks = {}  # Store listener tasks for cleanup
+        self._cache = {} # TTL cache for API limits
+
+    async def close(self):
+        """Close HTTP client and all WebSocket connections."""
+        await self._client.aclose()
+        # Close all WebSocket connections
+        for ws in self._ws_connections.values():
+            if not ws.closed:
+                await ws.close()
+        self._ws_connections.clear()
+        self._ws_listeners.clear()
+
+        # Cancel all listener tasks
+        for task in self._ws_listener_tasks.values():
+            if not task.done():
+                task.cancel()
+        self._ws_listener_tasks.clear()
+        self._cache.clear()
+
+    async def _get_with_cache(self, key: str, fetch_func: Callable, ttl: int = 60):
+        now = time.time()
+        if key in self._cache:
+            val, expiry = self._cache[key]
+            if now < expiry:
+                return val
+        val = await fetch_func()
+        self._cache[key] = (val, now + ttl)
+        return val
+
+    async def get_klines(
+        self, symbol: str, interval: str = "4h", limit: int = 200
+    ) -> List[Dict]:
+        """Fetch candlestick/kline data from Binance.
+
+        Returns list of dicts with: open_time, open, high, low, close, volume, close_time
+        """
+        url = f"{self.base_url}/api/v3/klines"
+        params = {
+            "symbol": f"{symbol.upper()}USDT",
+            "interval": interval,
+            "limit": limit,
+        }
+
+        try:
+            response = await self._client.get(url, params=params)
+            response.raise_for_status()
+            raw = response.json()
+
+            candles = []
+            for c in raw:
+                candles.append({
+                    "open_time": datetime.fromtimestamp(c[0] / 1000),
+                    "open": float(c[1]),
+                    "high": float(c[2]),
+                    "low": float(c[3]),
+                    "close": float(c[4]),
+                    "volume": float(c[5]),
+                    "close_time": datetime.fromtimestamp(c[6] / 1000),
+                    "quote_volume": float(c[7]),
+                    "trades": int(c[8])
+                })
+            return candles
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Binance API error for {symbol}: {e.response.status_code}")
+            return []
+        except Exception as e:
+            logger.error(f"Failed to fetch klines for {symbol}: {e}")
+            return []
+
+    async def get_ticker_24h(self, symbol: str) -> Optional[Dict]:
+        """Get 24h price change statistics."""
+        async def _fetch():
+            url = f"{self.base_url}/api/v3/ticker/24hr"
+            params = {"symbol": f"{symbol.upper()}USDT"}
+            try:
+                response = await self._client.get(url, params=params)
+                response.raise_for_status()
+                data = response.json()
+                return {
+                    "symbol": symbol.upper(),
+                    "price": float(data["lastPrice"]),
+                    "price_change_pct": float(data["priceChangePercent"]),
+                    "high_24h": float(data["highPrice"]),
+                    "low_24h": float(data["lowPrice"]),
+                    "volume_24h": float(data["volume"]),
+                    "quote_volume_24h": float(data["quoteVolume"]),
+                }
+            except Exception as e:
+                logger.error(f"Failed to fetch ticker for {symbol}: {e}")
+                return None
+        return await self._get_with_cache(f"ticker_{symbol}", _fetch, ttl=60)
+
+    async def get_order_book(self, symbol: str, limit: int = 100) -> Optional[Dict]:
+        """Get order book depth for liquidity analysis."""
+        async def _fetch():
+            url = f"{self.base_url}/api/v3/depth"
+            params = {"symbol": f"{symbol.upper()}USDT", "limit": limit}
+            try:
+                response = await self._client.get(url, params=params)
+                response.raise_for_status()
+                data = response.json()
+                return {
+                    "bids": [(float(p), float(q)) for p, q in data["bids"]],
+                    "asks": [(float(p), float(q)) for p, q in data["asks"]],
+                }
+            except Exception as e:
+                logger.error(f"Failed to fetch order book for {symbol}: {e}")
+                return None
+        return await self._get_with_cache(f"depth_{symbol}", _fetch, ttl=30)
+
+    async def get_funding_rate(self, symbol: str) -> Optional[float]:
+        """Get the latest funding rate for perpetual futures."""
+        url = f"https://fapi.binance.com/fapi/v1/fundingRate"
+        params = {"symbol": f"{symbol.upper()}USDT", "limit": 1}
+
+        try:
+            response = await self._client.get(url, params=params)
+            response.raise_for_status()
+            data = response.json()
+            if data:
+                return float(data[0]["fundingRate"])
+            return None
+        except Exception as e:
+            logger.warning(f"Failed to fetch funding rate for {symbol}: {e}")
+            return None
+
+    async def get_open_interest(self, symbol: str) -> Optional[Dict]:
+        """Get open interest data from futures API."""
+        url = f"https://fapi.binance.com/fapi/v1/openInterest"
+        params = {"symbol": f"{symbol.upper()}USDT"}
+
+        try:
+            response = await self._client.get(url, params=params)
+            response.raise_for_status()
+            data = response.json()
+            return {
+                "open_interest": float(data["openInterest"]),
+                "symbol": symbol.upper(),
+            }
+        except Exception as e:
+            logger.warning(f"Failed to fetch open interest for {symbol}: {e}")
+            return None
+
+    async def get_recent_trades(self, symbol: str, limit: int = 500) -> List[Dict]:
+        """
+        Get recent trades for a symbol.
+
+        Args:
+            symbol: Trading pair symbol (e.g., 'BTCUSDT')
+            limit: Number of trades to get (max 1000)
+
+        Returns:
+            List of recent trades
+        """
+        try:
+            # Note: Binance API endpoint for recent trades is /api/v3/trades
+            params = {'symbol': f"{symbol.upper()}USDT", 'limit': limit}
+            res = await self._client.get(f"{self.base_url}/api/v3/trades", params=params)
+            res.raise_for_status()
+            return res.json()
+        except Exception as e:
+            logger.error(f"Failed to get recent trades for {symbol}: {e}")
+            return []
+
+    async def search_symbols(self, query: str) -> List[Dict]:
+        """Search for trading pairs matching query."""
+        url = f"{self.base_url}/api/v3/exchangeInfo"
+
+        try:
+            response = await self._client.get(url)
+            response.raise_for_status()
+            data = response.json()
+
+            results = []
+            query_upper = query.upper()
+            for s in data.get("symbols", []):
+                if (
+                    s["quoteAsset"] == "USDT"
+                    and s["status"] == "TRADING"
+                    and query_upper in s["baseAsset"]
+                ):
+                    results.append({
+                        "symbol": s["baseAsset"],
+                        "pair": s["symbol"],
+                        "base_asset": s["baseAsset"],
+                        "quote_asset": s["quoteAsset"],
+                    })
+            return results[:20]  # Limit to 20 results
+        except Exception as e:
+            logger.error(f"Failed to search symbols: {e}")
+            return []
+
+    async def subscribe_to_kline_stream(self, symbol: str, interval: str, callback: Callable[[Dict], None]):
+        """
+        Subscribe to real-time kline/candlestick updates via WebSocket.
+
+        Args:
+            symbol: Trading pair symbol (e.g., 'BTCUSDT')
+            interval: Kline interval (e.g., '1m', '5m', '1h', '4h', '1d')
+            callback: Function to call when new kline data is received
+
+        Returns:
+            The stream name that was subscribed to
+        """
+        try:
+            # Construct WebSocket stream name
+            stream_name = f"{symbol.lower()}@kline_{interval}"
+            uri = f"{self.ws_url}/stream?streams={stream_name}"
+
+            # Create connection if it doesn't exist
+            if stream_name not in self._ws_connections:
+                ws = await websockets.connect(uri)
+                self._ws_connections[stream_name] = ws
+                self._ws_listeners[stream_name] = []
+
+                # Start listening task and store reference to it
+                task = asyncio.create_task(self._listen_to_stream(stream_name))
+                self._ws_listener_tasks[stream_name] = task
+
+            # Add callback to listeners
+            if callback not in self._ws_listeners[stream_name]:
+                self._ws_listeners[stream_name].append(callback)
+
+            logger.info(f"Subscribed to {stream_name} WebSocket stream")
+            return stream_name
+
+        except ImportError:
+            logger.error("websockets library not installed. Install with: pip install websockets")
+            raise
+        except Exception as e:
+            logger.error(f"Failed to subscribe to {symbol}@{interval} kline stream: {e}")
+            raise
+
+    async def _listen_to_stream(self, stream_name: str):
+        """Listen to WebSocket stream and distribute messages to listeners."""
+        ws = self._ws_connections.get(stream_name)
+        if not ws:
+            return
+
+        try:
+            async for message in ws:
+                try:
+                    data = json.loads(message)
+                    # Extract the actual data from the wrapper format
+                    if 'data' in data:
+                        kline_data = data['data']
+                        # Process kline data
+                        if 'k' in kline_data:
+                            kline = kline_data['k']
+                            # Format similar to REST API response for consistency
+                            formatted_kline = {
+                                'e': 'kline',   # Event type
+                                'E': kline_data['E'],  # Event time
+                                's': kline['s'],   # Symbol
+                                'k': {
+                                    't': kline['t'],  # Kline start time
+                                    'T': kline['T'],  # Kline close time
+                                    's': kline['s'],  # Symbol
+                                    'i': kline['i'],  # Interval
+                                    'f': kline['f'],  # First trade ID
+                                    'L': kline['L'],  # Last trade ID
+                                    'o': kline['o'],  # Open price
+                                    'c': kline['c'],  # Close price
+                                    'h': kline['h'],  # High price
+                                    'l': kline['l'],  # Low price
+                                    'v': kline['v'],  # Base asset volume
+                                    'n': kline['n'],  # Number of trades
+                                    'x': kline['x'],  # Is this kline closed?
+                                    'q': kline['q'],  # Quote asset volume
+                                    'V': kline['V'],  # Taker buy base asset volume
+                                    'Q': kline['Q'],  # Taker buy quote asset volume
+                                    'B': kline['B']   # Ignore
+                                }
+                            }
+
+                            # Notify all listeners
+                            for callback in self._ws_listeners.get(stream_name, []):
+                                try:
+                                    callback(formatted_kline)
+                                except Exception as e:
+                                    logger.error(f"Error in WebSocket callback: {e}")
+                        else:
+                            # Handle other message types if needed
+                            pass
+                except json.JSONDecodeError as e:
+                    logger.error(f"Failed to parse WebSocket message: {e}")
+                except Exception as e:
+                    logger.error(f"Error processing WebSocket message: {e}")
+
+        except websockets.exceptions.ConnectionClosed:
+            logger.warning(f"WebSocket connection closed for {stream_name}")
+        except Exception as e:
+            logger.error(f"WebSocket listener error for {stream_name}: {e}")
+        finally:
+            # Clean up connection
+            if stream_name in self._ws_connections:
+                ws = self._ws_connections.pop(stream_name)
+                if not ws.closed:
+                    await ws.close()
+                self._ws_listeners.pop(stream_name, None)
+                # Remove the task reference
+                self._ws_listener_tasks.pop(stream_name, None)
+
+
+# Singleton instance
+binance_client = BinanceClient()
