@@ -60,8 +60,12 @@ class BinanceClient:
         Returns list of dicts with: open_time, open, high, low, close, volume, close_time
         """
         url = f"{self.base_url}/api/v3/klines"
+        sym = symbol.upper()
+        if not sym.endswith("USDT"):
+            sym += "USDT"
+            
         params = {
-            "symbol": f"{symbol.upper()}USDT",
+            "symbol": sym,
             "interval": interval,
             "limit": limit,
         }
