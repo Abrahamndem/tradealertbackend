@@ -311,10 +311,13 @@ async def get_coin_candles(symbol: str):
 
 @router.get("/coins/{symbol}/quality")
 async def get_coin_quality(symbol: str):
-    """Get quality analysis report for a specific coin."""
+    """Get quality analysis report for a specific coin — always computed live from Binance data."""
     symbol = symbol.upper()
     try:
         quality_data = await run_quality_analysis(symbol)
+        # Add fields the mobile client expects
+        quality_data["coin_symbol"] = symbol
+        quality_data["evaluated_at"] = datetime.utcnow().isoformat()
         return quality_data
     except Exception as e:
         logger.error(f"Quality analysis failed for {symbol}: {e}")

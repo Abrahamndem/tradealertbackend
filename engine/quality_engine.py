@@ -73,18 +73,24 @@ async def _check_volume(symbol: str) -> Dict:
             detail = f"${vol:,.0f} USDT (24h)"
             return {
                 "name": "Trading Volume",
-                "description": "24h trading volume vs threshold",
+                "description": "24h trading volume vs $10M threshold",
                 "passed": passed,
                 "detail": detail,
+                "value": round(vol, 2),
+                "max_value": 100_000_000,
+                "unit": "USDT",
             }
     except Exception as e:
         logger.error(f"Volume check failed for {symbol}: {e}")
 
     return {
         "name": "Trading Volume",
-        "description": "24h trading volume vs threshold",
+        "description": "24h trading volume vs $10M threshold",
         "passed": False,
         "detail": "Unable to fetch volume data",
+        "value": 0,
+        "max_value": 100_000_000,
+        "unit": "USDT",
     }
 
 
@@ -111,6 +117,9 @@ async def _check_liquidity(symbol: str) -> Dict:
                 "description": "Order book depth within 2% of mid price",
                 "passed": passed,
                 "detail": detail,
+                "value": round(total_liq, 2),
+                "max_value": 5_000_000,
+                "unit": "USDT",
             }
     except Exception as e:
         logger.error(f"Liquidity check failed for {symbol}: {e}")
@@ -120,6 +129,9 @@ async def _check_liquidity(symbol: str) -> Dict:
         "description": "Order book depth within 2% of mid price",
         "passed": False,
         "detail": "Unable to fetch order book",
+        "value": 0,
+        "max_value": 5_000_000,
+        "unit": "USDT",
     }
 
 
@@ -135,9 +147,12 @@ async def _check_funding_rate(symbol: str) -> Dict:
             detail = f"{pct:+.4f}% ({direction})"
             return {
                 "name": "Funding Rate",
-                "description": "Perpetual futures funding rate",
+                "description": "Perpetual futures funding rate (-0.01% to +0.03% is healthy)",
                 "passed": passed,
                 "detail": detail,
+                "value": round(pct, 4),
+                "max_value": 0.1,
+                "unit": "%",
             }
     except Exception as e:
         logger.warning(f"Funding rate check failed for {symbol}: {e}")
@@ -147,6 +162,9 @@ async def _check_funding_rate(symbol: str) -> Dict:
         "description": "Perpetual futures funding rate",
         "passed": True,
         "detail": "Not available (spot only)",
+        "value": 0,
+        "max_value": 0.1,
+        "unit": "%",
     }
 
 
@@ -160,9 +178,12 @@ async def _check_open_interest(symbol: str) -> Dict:
             detail = f"{oi_value:,.2f} contracts"
             return {
                 "name": "Open Interest",
-                "description": "Derivatives open interest",
+                "description": "Derivatives open interest (higher = more conviction)",
                 "passed": passed,
                 "detail": detail,
+                "value": round(oi_value, 2),
+                "max_value": oi_value * 2 if oi_value > 0 else 1,
+                "unit": "contracts",
             }
     except Exception as e:
         logger.warning(f"OI check failed for {symbol}: {e}")
@@ -172,6 +193,9 @@ async def _check_open_interest(symbol: str) -> Dict:
         "description": "Derivatives open interest",
         "passed": True,
         "detail": "Not available (spot only)",
+        "value": 0,
+        "max_value": 1,
+        "unit": "contracts",
     }
 
 
@@ -186,9 +210,12 @@ async def _check_price_momentum(symbol: str) -> Dict:
             detail = f"{change:+.2f}% (24h)"
             return {
                 "name": "Price Momentum",
-                "description": "24h price change within acceptable range",
+                "description": "24h price change (-10% to +30% is acceptable)",
                 "passed": passed,
                 "detail": detail,
+                "value": round(change, 2),
+                "max_value": 30,
+                "unit": "%",
             }
     except Exception as e:
         logger.error(f"Momentum check failed for {symbol}: {e}")
@@ -198,6 +225,9 @@ async def _check_price_momentum(symbol: str) -> Dict:
         "description": "24h price change within acceptable range",
         "passed": False,
         "detail": "Unable to fetch price data",
+        "value": 0,
+        "max_value": 30,
+        "unit": "%",
     }
 
 
@@ -214,9 +244,12 @@ async def _check_volatility(symbol: str) -> Dict:
                 detail = f"{volatility_pct:.2f}% (24h range)"
                 return {
                     "name": "Volatility",
-                    "description": "24h price range volatility",
+                    "description": "24h price range (< 15% is healthy)",
                     "passed": passed,
                     "detail": detail,
+                    "value": round(volatility_pct, 2),
+                    "max_value": 25,
+                    "unit": "%",
                 }
     except Exception as e:
         logger.error(f"Volatility check failed for {symbol}: {e}")
@@ -226,6 +259,9 @@ async def _check_volatility(symbol: str) -> Dict:
         "description": "24h price range volatility",
         "passed": False,
         "detail": "Unable to calculate",
+        "value": 0,
+        "max_value": 25,
+        "unit": "%",
     }
 
 
@@ -316,6 +352,9 @@ async def _check_whale_accumulation(symbol: str) -> Dict:
             "description": "Aggressive large trade analysis (buys vs sells)",
             "passed": passed,
             "detail": detail,
+            "value": round(buy_ratio * 100, 1) if large_trade_count > 0 else 0,
+            "max_value": 100,
+            "unit": "% Buys",
         }
     except Exception as e:
         logger.error(f"Whale accumulation check failed for {symbol}: {e}")
@@ -338,6 +377,9 @@ async def _check_whale_accumulation(symbol: str) -> Dict:
                     "description": "Large transaction analysis (proxy via volume)",
                     "passed": passed,
                     "detail": detail,
+                    "value": round(volume, 2),
+                    "max_value": 100_000_000,
+                    "unit": "USDT",
                 }
         except Exception as e2:
             logger.error(f"Fallback also failed for {symbol}: {e2}")
@@ -347,6 +389,9 @@ async def _check_whale_accumulation(symbol: str) -> Dict:
             "description": "Large transaction analysis (proxy via volume)",
             "passed": False,
             "detail": "Unable to analyze whale activity",
+            "value": 0,
+            "max_value": 100_000_000,
+            "unit": "USDT",
         }
 
 
@@ -439,6 +484,9 @@ async def _check_holder_distribution(symbol: str) -> Dict:
             "description": "Trade size distribution analysis (proxy via recent trades)",
             "passed": passed,
             "detail": detail,
+            "value": round(concentration_ratio * 100, 1),
+            "max_value": 100,
+            "unit": "% Top 5%",
         }
     except Exception as e:
         logger.error(f"Holder distribution check failed for {symbol}: {e}")
