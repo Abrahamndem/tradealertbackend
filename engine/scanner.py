@@ -12,6 +12,7 @@ from engine.binance_client import binance_client
 from engine.indicators import analyze_candle_data
 from engine.quality_engine import run_quality_analysis
 from engine.notification_engine import notification_engine
+from api.ws_hub import ws_hub
 from config import settings
 from database import SessionLocal
 import models
@@ -292,6 +293,14 @@ class TradingScannerEngine:
                     db.commit()
                 finally:
                     db.close()
+
+                # Broadcast state change to connected WebSocket clients
+                await ws_hub.broadcast_state_change(
+                    symbol=symbol,
+                    old_state=old_state,
+                    new_state=new_state,
+                    signal_time=state_machine.signal_time,
+                )
 
                 # If signal just became active, trigger quality analysis + notification
                 if new_state == "SIGNAL_ACTIVE" and old_state != new_state:

@@ -1,11 +1,12 @@
 """Alarttrade Backend — FastAPI Application Entry Point."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from contextlib import asynccontextmanager
 import logging
 from config import settings
+from api.ws_hub import ws_hub
 
 # Configure logging
 logging.basicConfig(
@@ -85,7 +86,32 @@ app.include_router(api_router, prefix="/api/v1")
 
 @app.get("/health")
 async def health_check():
-    return {"status": "ok", "service": "alarttrade", "version": "1.0.0"}
+    return {
+        "status": "ok",
+        "service": "alarttrade",
+        "version": "1.0.0",
+        "ws_clients": ws_hub.connection_count,
+    }
+
+
+@app.websocket("/ws/watchlist")
+async def watchlist_websocket(websocket: WebSocket):
+    """WebSocket endpoint for real-time watchlist updates.
+    
+    Mobile clients connect here to receive instant signal state changes
+    without needing to poll the REST API.
+    """
+    await ws_hub.connect(websocket)
+    try:
+        while True:
+            # Keep connection alive; client can send pings
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_text("pong")
+    except WebSocketDisconnect:
+        ws_hub.disconnect(websocket)
+    except Exception:
+        ws_hub.disconnect(websocket)
 
 
 if __name__ == "__main__":
