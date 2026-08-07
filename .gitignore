@@ -3,6 +3,7 @@
 
 # Firebase credentials
 firebase-credentials.json
+*-adminsdk-*.json
 
 # Python
 __pycache__/
