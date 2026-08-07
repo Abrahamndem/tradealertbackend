@@ -24,6 +24,7 @@ from schemas.schemas import (
     QualityCheckModel,
     AlertResponse,
     ScannerStatusResponse,
+    NotificationPreferencesUpdate,
 )
 import auth
 from engine.binance_client import binance_client
