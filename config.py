@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     # Binance API
     binance_base_url: str = "https://api.binance.com"
-    binance_ws_url: str = "wss://stream.binance.com:9443/ws"
+    binance_ws_url: str = "wss://stream.binance.com:9443"
 
     # Scanner
     scan_interval_minutes: int = 5
