@@ -229,7 +229,10 @@ class BinanceClient:
         """
         try:
             # Construct WebSocket stream name
-            stream_name = f"{symbol.lower()}@kline_{interval}"
+            sym = symbol.lower()
+            if not sym.endswith("usdt"):
+                sym += "usdt"
+            stream_name = f"{sym}@kline_{interval}"
             uri = f"{self.ws_url}/stream?streams={stream_name}"
 
             # Create connection if it doesn't exist

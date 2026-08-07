@@ -151,7 +151,10 @@ class TradingScannerEngine:
             return  # Already subscribed
 
         try:
-            stream_name = f"{symbol.lower()}@kline_{settings.scan_timeframe}"
+            sym = symbol.lower()
+            if not sym.endswith("usdt"):
+                sym += "usdt"
+            stream_name = f"{sym}@kline_{settings.scan_timeframe}"
 
             # Define callback to process incoming kline data
             def kline_callback(kline_data):
