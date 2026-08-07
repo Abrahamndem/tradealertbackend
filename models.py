@@ -31,6 +31,9 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     fcm_token = Column(String(512), nullable=True)  # Firebase push token
     is_active = Column(Boolean, default=True)
+    push_enabled = Column(Boolean, default=True)
+    signals_enabled = Column(Boolean, default=True)
+    price_alerts_enabled = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     watchlists = relationship("Watchlist", back_populates="owner", cascade="all, delete-orphan")

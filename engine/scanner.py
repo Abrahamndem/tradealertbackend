@@ -341,7 +341,7 @@ class TradingScannerEngine:
                             wl = db.query(models.Watchlist).filter(models.Watchlist.id == coin.watchlist_id).first()
                             if wl:
                                 user = db.query(models.User).filter(models.User.id == wl.user_id).first()
-                                if user and user.fcm_token:
+                                if user and user.fcm_token and user.push_enabled and user.signals_enabled:
                                     fcm_tokens.append(user.fcm_token)
 
                         db.commit()

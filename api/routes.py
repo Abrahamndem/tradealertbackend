@@ -130,6 +130,37 @@ async def update_fcm_token(token_data: FcmTokenUpdate, current_user: models.User
     return {"detail": "FCM token updated successfully"}
 
 
+@router.get("/users/me/notifications")
+async def get_notification_prefs(current_user: models.User = Depends(auth.get_current_user)):
+    """Get current user's notification preferences."""
+    return {
+        "push_enabled": current_user.push_enabled,
+        "signals_enabled": current_user.signals_enabled,
+        "price_alerts_enabled": current_user.price_alerts_enabled,
+    }
+
+
+@router.put("/users/me/notifications")
+async def update_notification_prefs(
+    prefs: NotificationPreferencesUpdate, 
+    current_user: models.User = Depends(auth.get_current_user), 
+    db: Session = Depends(get_db)
+):
+    """Update user's notification preferences."""
+    if prefs.push_enabled is not None:
+        current_user.push_enabled = prefs.push_enabled
+    if prefs.signals_enabled is not None:
+        current_user.signals_enabled = prefs.signals_enabled
+    if prefs.price_alerts_enabled is not None:
+        current_user.price_alerts_enabled = prefs.price_alerts_enabled
+        
+    db.commit()
+    return {
+        "push_enabled": current_user.push_enabled,
+        "signals_enabled": current_user.signals_enabled,
+        "price_alerts_enabled": current_user.price_alerts_enabled,
+    }
+
 # ─── Watchlist Routes (DB Backed) ───
 
 @router.post("/watchlist/coins", response_model=WatchlistCoinResponse)

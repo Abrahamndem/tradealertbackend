@@ -39,6 +39,12 @@ class FcmTokenUpdate(BaseModel):
     fcm_token: str
 
 
+class NotificationPreferencesUpdate(BaseModel):
+    push_enabled: Optional[bool] = None
+    signals_enabled: Optional[bool] = None
+    price_alerts_enabled: Optional[bool] = None
+
+
 # ─── Watchlist ───
 
 class WatchlistCoinBase(BaseModel):
