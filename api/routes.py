@@ -307,7 +307,8 @@ async def get_coin_details(symbol: str, current_user: models.User = Depends(auth
     quality_report = None
 
     if state == "SIGNAL_ACTIVE":
-        qa = await run_quality_analysis(symbol)
+        coin_exchange = coin.exchange if coin else "Binance Spot"
+        qa = await run_quality_analysis(symbol, exchange=coin_exchange)
         quality_score = qa["overall_score"]
         quality_report = QualityReportResponse(
             coin_symbol=symbol,
@@ -336,10 +337,10 @@ async def get_coin_details(symbol: str, current_user: models.User = Depends(auth
 # ─── Charts & Search ───
 
 @router.get("/coins/{symbol}/candles")
-async def get_coin_candles(symbol: str):
+async def get_coin_candles(symbol: str, exchange: str = "Binance Spot"):
     """Get historical candles with indicator overlays for chart rendering."""
     symbol = symbol.upper()
-    candles = await binance_client.get_klines(symbol, interval="4h", limit=200) # Defaults to Spot; mobile can be updated to pass exchange later if needed
+    candles = await binance_client.get_klines(symbol, interval="4h", limit=200, exchange=exchange)
     if not candles or len(candles) < 52:
         raise HTTPException(status_code=400, detail="Not enough data")
 
@@ -356,11 +357,22 @@ async def get_coin_candles(symbol: str):
 
 
 @router.get("/coins/{symbol}/quality")
-async def get_coin_quality(symbol: str):
+async def get_coin_quality(symbol: str, exchange: str = "Binance Spot", current_user: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
     """Get quality analysis report for a specific coin — always computed live from Binance data."""
     symbol = symbol.upper()
+    
+    # Try to get the coin's exchange from DB
+    wl = db.query(models.Watchlist).filter(models.Watchlist.user_id == current_user.id).first()
+    if wl:
+        coin = db.query(models.WatchlistCoin).filter(
+            models.WatchlistCoin.watchlist_id == wl.id,
+            models.WatchlistCoin.symbol == symbol
+        ).first()
+        if coin:
+            exchange = coin.exchange
+    
     try:
-        quality_data = await run_quality_analysis(symbol)
+        quality_data = await run_quality_analysis(symbol, exchange=exchange)
         # Add fields the mobile client expects
         quality_data["coin_symbol"] = symbol
         quality_data["evaluated_at"] = datetime.utcnow().isoformat()
@@ -397,13 +409,13 @@ class OhlcResponse(BaseModel):
 
 
 @router.get("/ohlc/{symbol}", response_model=List[OhlcResponse])
-async def get_ohlc(symbol: str, interval: str = "4h", limit: int = 200):
+async def get_ohlc(symbol: str, interval: str = "4h", limit: int = 200, exchange: str = "Binance Spot"):
     """
     Returns OHLC data plus a suite of pre‑calculated indicators.
     The mobile app can request only the fields it needs.
     """
     symbol = symbol.upper()
-    klines = await binance_client.get_klines(symbol, interval=interval, limit=limit)
+    klines = await binance_client.get_klines(symbol, interval=interval, limit=limit, exchange=exchange)
     if not klines:
         raise HTTPException(status_code=404, detail="No data")
 

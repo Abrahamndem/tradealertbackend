@@ -8,7 +8,7 @@ from engine.binance_client import binance_client
 logger = logging.getLogger("alarttrade.engine.quality")
 
 
-async def run_quality_analysis(symbol: str) -> Dict:
+async def run_quality_analysis(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Execute all quality checks for a given coin.
 
     Returns:
@@ -17,11 +17,11 @@ async def run_quality_analysis(symbol: str) -> Dict:
     checks = []
 
     # ─── 1. Volume Analysis ───
-    volume_check = await _check_volume(symbol)
+    volume_check = await _check_volume(symbol, exchange)
     checks.append(volume_check)
 
     # ─── 2. Liquidity Depth ───
-    liquidity_check = await _check_liquidity(symbol)
+    liquidity_check = await _check_liquidity(symbol, exchange)
     checks.append(liquidity_check)
 
     # ─── 3. Funding Rate ───
@@ -33,19 +33,19 @@ async def run_quality_analysis(symbol: str) -> Dict:
     checks.append(oi_check)
 
     # ─── 5. Price Momentum ───
-    momentum_check = await _check_price_momentum(symbol)
+    momentum_check = await _check_price_momentum(symbol, exchange)
     checks.append(momentum_check)
 
     # ─── 6. Volatility ───
-    volatility_check = await _check_volatility(symbol)
+    volatility_check = await _check_volatility(symbol, exchange)
     checks.append(volatility_check)
 
     # ─── 7. Whale Accumulation ───
-    whale_check = await _check_whale_accumulation(symbol)
+    whale_check = await _check_whale_accumulation(symbol, exchange)
     checks.append(whale_check)
 
     # ─── 8. Holder Distribution ───
-    distribution_check = await _check_holder_distribution(symbol)
+    distribution_check = await _check_holder_distribution(symbol, exchange)
     checks.append(distribution_check)
 
     # Calculate overall score
@@ -62,10 +62,10 @@ async def run_quality_analysis(symbol: str) -> Dict:
     }
 
 
-async def _check_volume(symbol: str) -> Dict:
+async def _check_volume(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Check if 24h volume is above average (uses quote volume)."""
     try:
-        ticker = await binance_client.get_ticker_24h(symbol)
+        ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
         if ticker:
             vol = ticker["quote_volume_24h"]
             # Consider high volume if > $10M in 24h
@@ -94,10 +94,10 @@ async def _check_volume(symbol: str) -> Dict:
     }
 
 
-async def _check_liquidity(symbol: str) -> Dict:
+async def _check_liquidity(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Check order book liquidity depth within 2% of mid price."""
     try:
-        book = await binance_client.get_order_book(symbol, limit=100)
+        book = await binance_client.get_order_book(symbol, limit=100, exchange=exchange)
         if book and book["bids"] and book["asks"]:
             mid_price = (book["bids"][0][0] + book["asks"][0][0]) / 2
             threshold = mid_price * 0.02  # 2%
@@ -199,10 +199,10 @@ async def _check_open_interest(symbol: str) -> Dict:
     }
 
 
-async def _check_price_momentum(symbol: str) -> Dict:
+async def _check_price_momentum(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Check if price momentum is favorable (positive 24h change)."""
     try:
-        ticker = await binance_client.get_ticker_24h(symbol)
+        ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
         if ticker:
             change = ticker["price_change_pct"]
             # Not too extreme in either direction
@@ -231,10 +231,10 @@ async def _check_price_momentum(symbol: str) -> Dict:
     }
 
 
-async def _check_volatility(symbol: str) -> Dict:
+async def _check_volatility(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Check if volatility is within acceptable range using 24h high-low spread."""
     try:
-        ticker = await binance_client.get_ticker_24h(symbol)
+        ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
         if ticker:
             high = ticker["high_24h"]
             low = ticker["low_24h"]
@@ -265,16 +265,16 @@ async def _check_volatility(symbol: str) -> Dict:
     }
 
 
-async def _check_whale_accumulation(symbol: str) -> Dict:
+async def _check_whale_accumulation(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Check for whale accumulation by analyzing recent trade aggressor side and size."""
     try:
         # Get 24h ticker for volume (needed to set threshold)
-        ticker = await binance_client.get_ticker_24h(symbol)
+        ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
         if not ticker:
             raise Exception("Failed to get 24h ticker")
 
         # Get recent trades (limit 500)
-        trades = await binance_client.get_recent_trades(symbol, limit=500)
+        trades = await binance_client.get_recent_trades(symbol, limit=500, exchange=exchange)
         if not trades:
             # Fallback to old volume-based method if we can't get trades
             logger.warning(f"Falling back to volume-based whale accumulation for {symbol}")
@@ -360,7 +360,7 @@ async def _check_whale_accumulation(symbol: str) -> Dict:
         logger.error(f"Whale accumulation check failed for {symbol}: {e}")
         # Fallback to old volume-based method
         try:
-            ticker = await binance_client.get_ticker_24h(symbol)
+            ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
             if ticker:
                 volume = ticker["quote_volume_24h"]
                 if volume > 50_000_000:
@@ -395,15 +395,15 @@ async def _check_whale_accumulation(symbol: str) -> Dict:
         }
 
 
-async def _check_holder_distribution(symbol: str) -> Dict:
+async def _check_holder_distribution(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Analyze holder distribution proxy using recent trade size distribution."""
     try:
         # Get recent trades (limit 500)
-        trades = await binance_client.get_recent_trades(symbol, limit=500)
+        trades = await binance_client.get_recent_trades(symbol, limit=500, exchange=exchange)
         if not trades:
             # Fallback to old volume and volatility method if we can't get trades
             logger.warning(f"Falling back to volume/volatility-based holder distribution for {symbol}")
-            ticker = await binance_client.get_ticker_24h(symbol)
+            ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
             if ticker:
                 volume = ticker["quote_volume_24h"]
                 price_change = abs(ticker["price_change_pct"])
@@ -436,7 +436,7 @@ async def _check_holder_distribution(symbol: str) -> Dict:
         if n < 10:
             # Not enough data, fallback to old method
             logger.warning(f"Not enough trades for {symbol}, falling back to volume/volatility-based")
-            ticker = await binance_client.get_ticker_24h(symbol)
+            ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
             if ticker:
                 volume = ticker["quote_volume_24h"]
                 price_change = abs(ticker["price_change_pct"])
@@ -492,7 +492,7 @@ async def _check_holder_distribution(symbol: str) -> Dict:
         logger.error(f"Holder distribution check failed for {symbol}: {e}")
         # Fallback to old volume and volatility method
         try:
-            ticker = await binance_client.get_ticker_24h(symbol)
+            ticker = await binance_client.get_ticker_24h(symbol, exchange=exchange)
             if ticker:
                 volume = ticker["quote_volume_24h"]
                 price_change = abs(ticker["price_change_pct"])

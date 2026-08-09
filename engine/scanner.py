@@ -32,17 +32,18 @@ class TradingScannerEngine:
         self._candle_history: Dict[str, List[Dict]] = {}  # symbol -> list of candles
         self._history_limit = 100  # Keep enough history for indicators (100 candles should be plenty)
 
-    def add_symbol(self, symbol: str, initial_state: str = "IDLE", previous_high: float = 0.0, criteria_ids: List[str] = None, invalidation_ids: List[str] = None):
+    def add_symbol(self, symbol: str, initial_state: str = "IDLE", previous_high: float = 0.0, criteria_ids: List[str] = None, invalidation_ids: List[str] = None, exchange: str = "Binance Spot"):
         """Add a symbol to monitoring."""
         if symbol not in self.states:
             state_machine = ScannerState(symbol, criteria_ids=criteria_ids, invalidation_ids=invalidation_ids)
+            state_machine.exchange = exchange
             try:
                 state_machine.state = CoinSignalState(initial_state)
             except Exception:
                 state_machine.state = CoinSignalState.IDLE
             state_machine.previous_high = previous_high
             self.states[symbol] = state_machine
-            logger.info(f"Started monitoring {symbol} (State: {state_machine.state.value}, PH: {previous_high})")
+            logger.info(f"Started monitoring {symbol} on {exchange} (State: {state_machine.state.value}, PH: {previous_high})")
 
     def remove_symbol(self, symbol: str):
         """Remove a symbol from monitoring."""
@@ -79,13 +80,13 @@ class TradingScannerEngine:
             symbol_data = {}
             watchlist_coins = db.query(models.WatchlistCoin).all()
             for coin in watchlist_coins:
-                symbol_data[coin.symbol] = (coin.state, coin.previous_high, coin.criteria_ids, coin.invalidation_ids)
+                symbol_data[coin.symbol] = (coin.state, coin.previous_high, coin.criteria_ids, coin.invalidation_ids, coin.exchange)
 
             # Update our in-memory tracking based on DB
             current_tracked = list(self.states.keys())
-            for symbol, (state, ph, crit, inv) in symbol_data.items():
+            for symbol, (state, ph, crit, inv, exc) in symbol_data.items():
                 if symbol not in current_tracked:
-                    self.add_symbol(symbol, state, ph, criteria_ids=crit, invalidation_ids=inv)
+                    self.add_symbol(symbol, state, ph, criteria_ids=crit, invalidation_ids=inv, exchange=exc)
 
             # Don't track things no one is watching
             symbols = set(symbol_data.keys())
@@ -124,7 +125,7 @@ class TradingScannerEngine:
             symbol_data = {}
             watchlist_coins = db.query(models.WatchlistCoin).all()
             for coin in watchlist_coins:
-                symbol_data[coin.symbol] = (coin.state, coin.previous_high, coin.criteria_ids, coin.invalidation_ids)
+                symbol_data[coin.symbol] = (coin.state, coin.previous_high, coin.criteria_ids, coin.invalidation_ids, coin.exchange)
             db_symbols = set(symbol_data.keys())
 
             # Tracked symbols in memory
@@ -132,8 +133,8 @@ class TradingScannerEngine:
 
             # Add new symbols
             for symbol in db_symbols - tracked_symbols:
-                state, ph, crit, inv = symbol_data[symbol]
-                self.add_symbol(symbol, state, ph, criteria_ids=crit, invalidation_ids=inv)
+                state, ph, crit, inv, exc = symbol_data[symbol]
+                self.add_symbol(symbol, state, ph, criteria_ids=crit, invalidation_ids=inv, exchange=exc)
                 # Fetch initial historical candles for new symbol
                 await self._initialize_candle_history(symbol)
                 await self._subscribe_to_symbol_klines(symbol)
@@ -179,7 +180,8 @@ class TradingScannerEngine:
         try:
             # Fetch historical candles (we need enough for our indicators)
             # For 4H timeframe, we'll fetch 100 candles to ensure we have enough history
-            candles = await binance_client.get_klines(symbol, settings.scan_timeframe, limit=100)
+            exchange = self.states[symbol].exchange if symbol in self.states else "Binance Spot"
+            candles = await binance_client.get_klines(symbol, settings.scan_timeframe, limit=100, exchange=exchange)
 
             # Store in our history dictionary
             self._candle_history[symbol] = candles

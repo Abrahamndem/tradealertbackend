@@ -190,10 +190,10 @@ class PriceBreakHighInvalidation(BaseInvalidation):
         current_state = state_data["state"]
         if current_state not in ["SETUP_PHASE", "SIGNAL_ACTIVE"]:
             return False
-        close_price = analysis.get("close_price", 0)
+        high_price = analysis.get("high_price", 0)
         previous_high = state_data.get("previous_high", 0)
-        if previous_high > 0 and close_price > previous_high:
-            logger.info(f"PriceBreakHigh: close={close_price} > previous_high={previous_high}")
+        if previous_high > 0 and high_price > previous_high:
+            logger.info(f"PriceBreakHigh: high_price={high_price} > previous_high={previous_high}")
             return True
         return False
 

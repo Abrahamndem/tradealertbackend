@@ -125,10 +125,12 @@ class BinanceClient:
                 return None
         return await self._get_with_cache(f"ticker_{symbol}_{exchange}", _fetch, ttl=60)
 
-    async def get_order_book(self, symbol: str, limit: int = 100) -> Optional[Dict]:
+    async def get_order_book(self, symbol: str, limit: int = 100, exchange: str = "Binance Spot") -> Optional[Dict]:
         """Get order book depth for liquidity analysis."""
         async def _fetch():
             url = f"{self.base_url}/api/v3/depth"
+            if exchange == "Binance Alpha":
+                url = "https://fapi.binance.com/fapi/v1/depth"
             params = {"symbol": f"{symbol.upper()}USDT", "limit": limit}
             try:
                 response = await self._client.get(url, params=params)
@@ -139,9 +141,9 @@ class BinanceClient:
                     "asks": [(float(p), float(q)) for p, q in data["asks"]],
                 }
             except Exception as e:
-                logger.error(f"Failed to fetch order book for {symbol}: {e}")
+                logger.error(f"Failed to fetch order book for {symbol} ({exchange}): {e}")
                 return None
-        return await self._get_with_cache(f"depth_{symbol}", _fetch, ttl=30)
+        return await self._get_with_cache(f"depth_{symbol}_{exchange}", _fetch, ttl=30)
 
     async def get_funding_rate(self, symbol: str) -> Optional[float]:
         """Get the latest funding rate for perpetual futures."""
@@ -176,25 +178,28 @@ class BinanceClient:
             logger.warning(f"Failed to fetch open interest for {symbol}: {e}")
             return None
 
-    async def get_recent_trades(self, symbol: str, limit: int = 500) -> List[Dict]:
+    async def get_recent_trades(self, symbol: str, limit: int = 500, exchange: str = "Binance Spot") -> List[Dict]:
         """
         Get recent trades for a symbol.
 
         Args:
             symbol: Trading pair symbol (e.g., 'BTCUSDT')
             limit: Number of trades to get (max 1000)
+            exchange: Exchange to query
 
         Returns:
             List of recent trades
         """
         try:
-            # Note: Binance API endpoint for recent trades is /api/v3/trades
+            url = f"{self.base_url}/api/v3/trades"
+            if exchange == "Binance Alpha":
+                url = "https://fapi.binance.com/fapi/v1/trades"
             params = {'symbol': f"{symbol.upper()}USDT", 'limit': limit}
-            res = await self._client.get(f"{self.base_url}/api/v3/trades", params=params)
+            res = await self._client.get(url, params=params)
             res.raise_for_status()
             return res.json()
         except Exception as e:
-            logger.error(f"Failed to get recent trades for {symbol}: {e}")
+            logger.error(f"Failed to get recent trades for {symbol} ({exchange}): {e}")
             return []
 
     async def search_symbols(self, query: str, exchange: str = None) -> List[Dict]:

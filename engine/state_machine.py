@@ -23,6 +23,7 @@ class ScannerState:
         invalidation_ids: Optional[List[str]] = None,
     ):
         self.symbol = symbol
+        self.exchange = "Binance Spot"
         self.state = CoinSignalState.IDLE
         self.last_price = 0.0
         self.previous_high = 0.0
@@ -87,32 +88,40 @@ class ScannerState:
         self.current_gcdw_color = gcdw_color
 
         # ── 2. Evaluate criteria (cascading to allow same-candle transitions) ──
-        # We iterate the selected criteria; the first one that returns a new state wins.
-        # This supports single criteria or multi-criteria (first match).
+        # We iterate the selected criteria; loop until the state stabilizes.
         state_data = self._build_state_data()
-        for crit_id in self.criteria_ids:
-            criteria = CRITERIA_REGISTRY.get(crit_id)
-            if not criteria:
-                continue
-
-            new_state_str = criteria.evaluate_setup(analysis, state_data)
-            if new_state_str:
-                try:
-                    new_state = CoinSignalState(new_state_str)
-                except ValueError:
+        
+        while True:
+            changed_this_iteration = False
+            for crit_id in self.criteria_ids:
+                criteria = CRITERIA_REGISTRY.get(crit_id)
+                if not criteria:
                     continue
 
-                if new_state != self.state:
-                    logger.info(f"[{self.symbol}] {self.state.value} → {new_state.value} (criteria: {crit_id})")
-                    self.state = new_state
+                new_state_str = criteria.evaluate_setup(analysis, state_data)
+                if new_state_str:
+                    try:
+                        new_state = CoinSignalState(new_state_str)
+                    except ValueError:
+                        continue
 
-                    if new_state == CoinSignalState.SIGNAL_ACTIVE:
-                        self.signal_time = datetime.utcnow()
-                        logger.info(f"[{self.symbol}] *** SIGNAL TRIGGERED *** State -> SIGNAL_ACTIVE")
+                    if new_state != self.state:
+                        logger.info(f"[{self.symbol}] {self.state.value} → {new_state.value} (criteria: {crit_id})")
+                        self.state = new_state
+                        state_data["state"] = new_state.value
+                        
+                        if new_state == CoinSignalState.SIGNAL_ACTIVE:
+                            self.signal_time = datetime.utcnow()
+                            logger.info(f"[{self.symbol}] *** SIGNAL TRIGGERED *** State -> SIGNAL_ACTIVE")
 
-                # Apply any mutations (e.g., previous_high updated by criteria)
-                self._apply_state_data(state_data)
-                break  # First criteria that returns a state wins
+                        changed_this_iteration = True
+
+                    # Apply any mutations (e.g., previous_high updated by criteria)
+                    self._apply_state_data(state_data)
+            
+            # If no state changes happened in this loop, we are fully stabilized.
+            if not changed_this_iteration:
+                break
 
     def reset_to_idle(self):
         self.state = CoinSignalState.IDLE
