@@ -337,9 +337,15 @@ async def get_coin_details(symbol: str, current_user: models.User = Depends(auth
 # ─── Charts & Search ───
 
 @router.get("/coins/{symbol}/candles")
-async def get_coin_candles(symbol: str, exchange: str = "Binance Spot"):
+async def get_coin_candles(symbol: str, exchange: str = "Binance Spot", db: Session = Depends(get_db)):
     """Get historical candles with indicator overlays for chart rendering."""
     symbol = symbol.upper()
+    
+    if exchange == "Binance Spot":
+        coin = db.query(models.WatchlistCoin).filter(models.WatchlistCoin.symbol == symbol).first()
+        if coin:
+            exchange = coin.exchange
+            
     candles = await binance_client.get_klines(symbol, interval="4h", limit=200, exchange=exchange)
     if not candles or len(candles) < 52:
         raise HTTPException(status_code=400, detail="Not enough data")
@@ -409,12 +415,19 @@ class OhlcResponse(BaseModel):
 
 
 @router.get("/ohlc/{symbol}", response_model=List[OhlcResponse])
-async def get_ohlc(symbol: str, interval: str = "4h", limit: int = 200, exchange: str = "Binance Spot"):
+async def get_ohlc(symbol: str, interval: str = "4h", limit: int = 200, exchange: str = "Binance Spot", db: Session = Depends(get_db)):
     """
     Returns OHLC data plus a suite of pre‑calculated indicators.
     The mobile app can request only the fields it needs.
     """
     symbol = symbol.upper()
+    
+    # Robust fallback: If client doesn't pass exchange or defaults to Spot, check DB
+    if exchange == "Binance Spot":
+        coin = db.query(models.WatchlistCoin).filter(models.WatchlistCoin.symbol == symbol).first()
+        if coin:
+            exchange = coin.exchange
+
     klines = await binance_client.get_klines(symbol, interval=interval, limit=limit, exchange=exchange)
     if not klines:
         raise HTTPException(status_code=404, detail="No data")
