@@ -258,6 +258,18 @@ async def remove_coin(symbol: str, current_user: models.User = Depends(auth.get_
     return {"detail": "Coin removed"}
 
 
+@router.delete("/watchlist/coins")
+async def clear_watchlist(current_user: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
+    """Remove all coins from the user's watchlist."""
+    wl = db.query(models.Watchlist).filter(models.Watchlist.user_id == current_user.id).first()
+    if not wl:
+        return {"detail": "Watchlist already empty"}
+        
+    db.query(models.WatchlistCoin).filter(models.WatchlistCoin.watchlist_id == wl.id).delete()
+    db.commit()
+    return {"detail": "All coins removed"}
+
+
 @router.get("/watchlist", response_model=List[WatchlistCoinResponse])
 async def get_watchlist(current_user: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
     """Get all coins in the user's watchlist with live price data."""
