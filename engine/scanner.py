@@ -32,10 +32,10 @@ class TradingScannerEngine:
         self._candle_history: Dict[str, List[Dict]] = {}  # symbol -> list of candles
         self._history_limit = 100  # Keep enough history for indicators (100 candles should be plenty)
 
-    def add_symbol(self, symbol: str, initial_state: str = "IDLE", previous_high: float = 0.0):
+    def add_symbol(self, symbol: str, initial_state: str = "IDLE", previous_high: float = 0.0, criteria_ids: List[str] = None, invalidation_ids: List[str] = None):
         """Add a symbol to monitoring."""
         if symbol not in self.states:
-            state_machine = ScannerState(symbol)
+            state_machine = ScannerState(symbol, criteria_ids=criteria_ids, invalidation_ids=invalidation_ids)
             try:
                 state_machine.state = CoinSignalState(initial_state)
             except Exception:
@@ -79,13 +79,13 @@ class TradingScannerEngine:
             symbol_data = {}
             watchlist_coins = db.query(models.WatchlistCoin).all()
             for coin in watchlist_coins:
-                symbol_data[coin.symbol] = (coin.state, coin.previous_high)
+                symbol_data[coin.symbol] = (coin.state, coin.previous_high, coin.criteria_ids, coin.invalidation_ids)
 
             # Update our in-memory tracking based on DB
             current_tracked = list(self.states.keys())
-            for symbol, (state, ph) in symbol_data.items():
+            for symbol, (state, ph, crit, inv) in symbol_data.items():
                 if symbol not in current_tracked:
-                    self.add_symbol(symbol, state, ph)
+                    self.add_symbol(symbol, state, ph, criteria_ids=crit, invalidation_ids=inv)
 
             # Don't track things no one is watching
             symbols = set(symbol_data.keys())
@@ -124,7 +124,7 @@ class TradingScannerEngine:
             symbol_data = {}
             watchlist_coins = db.query(models.WatchlistCoin).all()
             for coin in watchlist_coins:
-                symbol_data[coin.symbol] = (coin.state, coin.previous_high)
+                symbol_data[coin.symbol] = (coin.state, coin.previous_high, coin.criteria_ids, coin.invalidation_ids)
             db_symbols = set(symbol_data.keys())
 
             # Tracked symbols in memory
@@ -132,8 +132,8 @@ class TradingScannerEngine:
 
             # Add new symbols
             for symbol in db_symbols - tracked_symbols:
-                state, ph = symbol_data[symbol]
-                self.add_symbol(symbol, state, ph)
+                state, ph, crit, inv = symbol_data[symbol]
+                self.add_symbol(symbol, state, ph, criteria_ids=crit, invalidation_ids=inv)
                 # Fetch initial historical candles for new symbol
                 await self._initialize_candle_history(symbol)
                 await self._subscribe_to_symbol_klines(symbol)

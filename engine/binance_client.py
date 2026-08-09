@@ -53,13 +53,16 @@ class BinanceClient:
         return val
 
     async def get_klines(
-        self, symbol: str, interval: str = "4h", limit: int = 200
+        self, symbol: str, interval: str = "4h", limit: int = 200, exchange: str = "Binance Spot"
     ) -> List[Dict]:
         """Fetch candlestick/kline data from Binance.
 
         Returns list of dicts with: open_time, open, high, low, close, volume, close_time
         """
         url = f"{self.base_url}/api/v3/klines"
+        if exchange == "Binance Alpha":
+            url = "https://fapi.binance.com/fapi/v1/klines"
+            
         sym = symbol.upper()
         if not sym.endswith("USDT"):
             sym += "USDT"
@@ -90,16 +93,19 @@ class BinanceClient:
                 })
             return candles
         except httpx.HTTPStatusError as e:
-            logger.error(f"Binance API error for {symbol}: {e.response.status_code}")
+            logger.error(f"Binance API error for {symbol} ({exchange}): {e.response.status_code}")
             return []
         except Exception as e:
-            logger.error(f"Failed to fetch klines for {symbol}: {e}")
+            logger.error(f"Failed to fetch klines for {symbol} ({exchange}): {e}")
             return []
 
-    async def get_ticker_24h(self, symbol: str) -> Optional[Dict]:
+    async def get_ticker_24h(self, symbol: str, exchange: str = "Binance Spot") -> Optional[Dict]:
         """Get 24h price change statistics."""
         async def _fetch():
             url = f"{self.base_url}/api/v3/ticker/24hr"
+            if exchange == "Binance Alpha":
+                url = "https://fapi.binance.com/fapi/v1/ticker/24hr"
+                
             params = {"symbol": f"{symbol.upper()}USDT"}
             try:
                 response = await self._client.get(url, params=params)
@@ -115,9 +121,9 @@ class BinanceClient:
                     "quote_volume_24h": float(data["quoteVolume"]),
                 }
             except Exception as e:
-                logger.error(f"Failed to fetch ticker for {symbol}: {e}")
+                logger.error(f"Failed to fetch ticker for {symbol} ({exchange}): {e}")
                 return None
-        return await self._get_with_cache(f"ticker_{symbol}", _fetch, ttl=60)
+        return await self._get_with_cache(f"ticker_{symbol}_{exchange}", _fetch, ttl=60)
 
     async def get_order_book(self, symbol: str, limit: int = 100) -> Optional[Dict]:
         """Get order book depth for liquidity analysis."""
@@ -191,9 +197,11 @@ class BinanceClient:
             logger.error(f"Failed to get recent trades for {symbol}: {e}")
             return []
 
-    async def search_symbols(self, query: str) -> List[Dict]:
+    async def search_symbols(self, query: str, exchange: str = None) -> List[Dict]:
         """Search for trading pairs matching query."""
         url = f"{self.base_url}/api/v3/exchangeInfo"
+        if exchange == "Binance Alpha":
+            url = "https://fapi.binance.com/fapi/v1/exchangeInfo"
 
         try:
             response = await self._client.get(url)
@@ -203,9 +211,13 @@ class BinanceClient:
             results = []
             query_upper = query.upper()
             for s in data.get("symbols", []):
+                # futures returns "status" as "contractType" sometimes, but "status" is also present
+                # let's be safe for both
+                status = s.get("status", s.get("contractStatus", ""))
+                
                 if (
                     s["quoteAsset"] == "USDT"
-                    and s["status"] == "TRADING"
+                    and status == "TRADING"
                     and query_upper in s["baseAsset"]
                 ):
                     results.append({
@@ -214,12 +226,12 @@ class BinanceClient:
                         "base_asset": s["baseAsset"],
                         "quote_asset": s["quoteAsset"],
                     })
-            return results[:20]  # Limit to 20 results
+            return results[:100]  # Increased limit from 20 to 100 results
         except Exception as e:
             logger.error(f"Failed to search symbols: {e}")
             return []
 
-    async def subscribe_to_kline_stream(self, symbol: str, interval: str, callback: Callable[[Dict], None]):
+    async def subscribe_to_kline_stream(self, symbol: str, interval: str, callback: Callable[[Dict], None], exchange: str = "Binance Spot"):
         """
         Subscribe to real-time kline/candlestick updates via WebSocket.
 
@@ -238,6 +250,8 @@ class BinanceClient:
                 sym += "usdt"
             stream_name = f"{sym}@kline_{interval}"
             uri = f"{self.ws_url}/stream?streams={stream_name}"
+            if exchange == "Binance Alpha":
+                uri = f"wss://fstream.binance.com/ws/{stream_name}"
 
             # Create connection if it doesn't exist
             if stream_name not in self._ws_connections:

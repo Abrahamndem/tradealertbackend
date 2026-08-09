@@ -1,0 +1,261 @@
+"""
+Modular Criteria & Invalidation Registry.
+
+To add a new criteria or invalidation rule:
+  1. Create a class inheriting from BaseCriteria or BaseInvalidation.
+  2. Register it by adding it to CRITERIA_REGISTRY or INVALIDATION_REGISTRY at the bottom.
+
+That's it — the API catalog endpoint and mobile UI will pick it up automatically.
+"""
+
+from abc import ABC, abstractmethod
+from typing import Dict, Optional
+import logging
+
+logger = logging.getLogger("alarttrade.engine.criteria")
+
+
+# ────────────────────────────────────────────
+#  Abstract Base Classes
+# ────────────────────────────────────────────
+
+class BaseCriteria(ABC):
+    """Base class for a setup criteria (determines when SIGNAL_ACTIVE fires)."""
+
+    @property
+    @abstractmethod
+    def id(self) -> str:
+        """Unique identifier, e.g. 'gcdw_sar_cloud'."""
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Human-readable name shown in the UI."""
+
+    @property
+    @abstractmethod
+    def description(self) -> str:
+        """Short explanation of what this criteria does."""
+
+    @abstractmethod
+    def evaluate_setup(self, analysis: Dict, state_data: Dict) -> Optional[str]:
+        """
+        Evaluate whether the criteria transitions the coin through states.
+
+        Args:
+            analysis: output from analyze_candle_data()
+            state_data: dict with keys:
+              - 'state': current CoinSignalState value string
+              - 'previous_high': float
+              - 'current_gcdw_color': str or None (previous candle's color)
+
+        Returns:
+            New state string if transition should occur, or None if no change.
+            Valid returns: 'RED_DETECTED', 'SETUP_PHASE', 'SIGNAL_ACTIVE', 'WAITING_RED', None
+        """
+
+    def get_initial_state(self, analysis: Dict) -> str:
+        """Given full analysis of historical candles, return the best starting state."""
+        return "IDLE"
+
+
+class BaseInvalidation(ABC):
+    """Base class for an invalidation rule (determines when a signal/setup is reset)."""
+
+    @property
+    @abstractmethod
+    def id(self) -> str:
+        """Unique identifier, e.g. 'price_break_high'."""
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Human-readable name shown in the UI."""
+
+    @property
+    @abstractmethod
+    def description(self) -> str:
+        """Short explanation of what this invalidation does."""
+
+    @abstractmethod
+    def should_invalidate(self, analysis: Dict, state_data: Dict) -> bool:
+        """
+        Check if the current signal/setup should be invalidated.
+
+        Args:
+            analysis: output from analyze_candle_data()
+            state_data: dict with keys:
+              - 'state': current CoinSignalState value string
+              - 'previous_high': float
+              - 'current_gcdw_color': str or None (previous candle's color)
+
+        Returns:
+            True if the signal/setup should be invalidated (reset to IDLE).
+        """
+
+
+# ────────────────────────────────────────────
+#  Criteria Implementations
+# ────────────────────────────────────────────
+
+class GcdwSarCloudCriteria(BaseCriteria):
+    """
+    Original criteria: GCDW Red→Green transition followed by
+    Bearish Parabolic SAR dots overlapping with the Ichimoku Cloud.
+    """
+
+    @property
+    def id(self) -> str:
+        return "gcdw_sar_cloud"
+
+    @property
+    def name(self) -> str:
+        return "GCDW + SAR/Cloud Overlap"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Red GCDW → Green GCDW transition, then Bearish Parabolic SAR dots "
+            "must overlap with the Ichimoku Cloud to trigger signal."
+        )
+
+    def evaluate_setup(self, analysis: Dict, state_data: Dict) -> Optional[str]:
+        current_state = state_data["state"]
+        gcdw_color = analysis.get("gcdw_color")
+        close_price = analysis.get("close_price", 0)
+        high_price = analysis.get("high_price", 0)
+        sar_value = analysis.get("sar_value", 0)
+        cloud_top = analysis.get("ichimoku_cloud_top", 0)
+        cloud_bottom = analysis.get("ichimoku_cloud_bottom", 0)
+
+        # IDLE / WAITING_RED → RED_DETECTED
+        if current_state in ["IDLE", "WAITING_RED"]:
+            if gcdw_color == "Red":
+                state_data["previous_high"] = high_price
+                return "RED_DETECTED"
+            return "WAITING_RED"
+
+        # RED_DETECTED → SETUP_PHASE (and possibly immediate SIGNAL_ACTIVE)
+        if current_state == "RED_DETECTED":
+            state_data["previous_high"] = max(state_data.get("previous_high", 0), high_price)
+            if gcdw_color == "Green":
+                # Transition to SETUP — but check overlap immediately (cascading)
+                if self._check_overlap(close_price, sar_value, cloud_top, cloud_bottom):
+                    return "SIGNAL_ACTIVE"
+                return "SETUP_PHASE"
+
+        # SETUP_PHASE → check for overlap
+        if current_state == "SETUP_PHASE":
+            if self._check_overlap(close_price, sar_value, cloud_top, cloud_bottom):
+                return "SIGNAL_ACTIVE"
+
+        return None
+
+    def _check_overlap(self, close_price, sar_value, cloud_top, cloud_bottom) -> bool:
+        """Bearish SAR (dots above price) overlapping with Ichimoku Cloud."""
+        if sar_value > close_price and cloud_top > 0 and cloud_bottom > 0:
+            return min(cloud_bottom, cloud_top) <= sar_value <= max(cloud_bottom, cloud_top)
+        return False
+
+    def get_initial_state(self, analysis: Dict) -> str:
+        gcdw_color = analysis.get("gcdw_color")
+        if gcdw_color == "Red":
+            return "RED_DETECTED"
+        return "IDLE"
+
+
+# ────────────────────────────────────────────
+#  Invalidation Implementations
+# ────────────────────────────────────────────
+
+class PriceBreakHighInvalidation(BaseInvalidation):
+    """Invalidate when price breaks above the previous higher high."""
+
+    @property
+    def id(self) -> str:
+        return "price_break_high"
+
+    @property
+    def name(self) -> str:
+        return "Price Breaks Previous High"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Signal is invalidated when the close price exceeds the previous "
+            "higher high recorded before the setup, indicating the trade was missed."
+        )
+
+    def should_invalidate(self, analysis: Dict, state_data: Dict) -> bool:
+        current_state = state_data["state"]
+        if current_state not in ["SETUP_PHASE", "SIGNAL_ACTIVE"]:
+            return False
+        close_price = analysis.get("close_price", 0)
+        previous_high = state_data.get("previous_high", 0)
+        if previous_high > 0 and close_price > previous_high:
+            logger.info(f"PriceBreakHigh: close={close_price} > previous_high={previous_high}")
+            return True
+        return False
+
+
+class NewGcdwCycleInvalidation(BaseInvalidation):
+    """Invalidate when a completely new GCDW cycle forms (Green → Red)."""
+
+    @property
+    def id(self) -> str:
+        return "new_gcdw_cycle"
+
+    @property
+    def name(self) -> str:
+        return "New GCDW Cycle"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Signal is invalidated when GCDW transitions from Green back to Red, "
+            "indicating a new cycle has started and the previous setup has expired."
+        )
+
+    def should_invalidate(self, analysis: Dict, state_data: Dict) -> bool:
+        current_state = state_data["state"]
+        if current_state not in ["SETUP_PHASE", "SIGNAL_ACTIVE"]:
+            return False
+        previous_gcdw = state_data.get("current_gcdw_color")
+        current_gcdw = analysis.get("gcdw_color")
+        if previous_gcdw == "Green" and current_gcdw == "Red":
+            logger.info(f"NewGcdwCycle: Green → Red detected")
+            return True
+        return False
+
+
+# ────────────────────────────────────────────
+#  Registries (add new rules here)
+# ────────────────────────────────────────────
+
+# Instantiate all available rules
+_gcdw_sar_cloud = GcdwSarCloudCriteria()
+_price_break_high = PriceBreakHighInvalidation()
+_new_gcdw_cycle = NewGcdwCycleInvalidation()
+
+CRITERIA_REGISTRY: Dict[str, BaseCriteria] = {
+    _gcdw_sar_cloud.id: _gcdw_sar_cloud,
+}
+
+INVALIDATION_REGISTRY: Dict[str, BaseInvalidation] = {
+    _price_break_high.id: _price_break_high,
+    _new_gcdw_cycle.id: _new_gcdw_cycle,
+}
+
+
+def get_catalog() -> Dict:
+    """Return full catalog of available criteria and invalidation rules for the API."""
+    return {
+        "criteria": [
+            {"id": c.id, "name": c.name, "description": c.description}
+            for c in CRITERIA_REGISTRY.values()
+        ],
+        "invalidations": [
+            {"id": i.id, "name": i.name, "description": i.description}
+            for i in INVALIDATION_REGISTRY.values()
+        ],
+    }

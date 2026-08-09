@@ -53,13 +53,16 @@ class WatchlistCoinBase(BaseModel):
 
 
 class WatchlistCoinCreate(WatchlistCoinBase):
-    pass
+    criteria_ids: List[str] = ["gcdw_sar_cloud"]
+    invalidation_ids: List[str] = ["price_break_high", "new_gcdw_cycle"]
 
 
 class WatchlistCoinResponse(WatchlistCoinBase):
     state: CoinSignalState = CoinSignalState.IDLE
     signal_time: Optional[datetime] = None
     quality_score: Optional[float] = None
+    criteria_ids: List[str] = ["gcdw_sar_cloud"]
+    invalidation_ids: List[str] = ["price_break_high", "new_gcdw_cycle"]
     price: Optional[float] = None
     price_change_pct: Optional[float] = None
     volume_24h: Optional[float] = None
@@ -145,3 +148,15 @@ class IndicatorAnalysis(BaseModel):
     sar_cloud_overlap: Optional[bool] = None
     close_price: Optional[float] = None
     high_price: Optional[float] = None
+
+
+# ─── Rules Catalog ───
+
+class RuleItem(BaseModel):
+    id: str
+    name: str
+    description: str
+
+class RulesCatalogResponse(BaseModel):
+    criteria: List[RuleItem]
+    invalidations: List[RuleItem]

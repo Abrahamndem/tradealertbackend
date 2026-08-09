@@ -25,11 +25,13 @@ from schemas.schemas import (
     AlertResponse,
     ScannerStatusResponse,
     NotificationPreferencesUpdate,
+    RulesCatalogResponse,
 )
 import auth
 from engine.binance_client import binance_client
 from engine.indicators import analyze_candle_data, compute_gcdw_history, compute_parabolic_sar, compute_ichimoku
 from engine.quality_engine import run_quality_analysis
+from engine.criteria_registry import get_catalog, CRITERIA_REGISTRY, INVALIDATION_REGISTRY
 
 # New imports for OHLC endpoint
 import pandas as pd
@@ -52,6 +54,12 @@ async def get_scanner_status():
         tracked_symbols=list(scanner_engine.states.keys()),
         interval_minutes=settings.scan_interval_minutes,
     )
+
+
+@router.get("/rules/catalog", response_model=RulesCatalogResponse)
+async def get_rules_catalog():
+    """Return the full catalog of available criteria and invalidation rules."""
+    return get_catalog()
 
 
 @router.get("/alerts", response_model=List[AlertResponse])
@@ -185,12 +193,12 @@ async def add_coin(coin: WatchlistCoinCreate, current_user: models.User = Depend
         raise HTTPException(status_code=400, detail="Coin already in watchlist")
 
     # Verify symbol exists
-    ticker = await binance_client.get_ticker_24h(symbol)
+    ticker = await binance_client.get_ticker_24h(symbol, exchange=coin.exchange)
     if not ticker:
         raise HTTPException(status_code=404, detail=f"Symbol {symbol} not found on Binance")
 
     initial_state = "IDLE"
-    candles = await binance_client.get_klines(symbol, interval="4h", limit=200)
+    candles = await binance_client.get_klines(symbol, interval="4h", limit=200, exchange=coin.exchange)
     if candles and len(candles) >= 52:
         analysis = analyze_candle_data(candles)
         if analysis and "error" not in analysis:
@@ -203,7 +211,9 @@ async def add_coin(coin: WatchlistCoinCreate, current_user: models.User = Depend
         watchlist_id=wl.id,
         symbol=symbol,
         exchange=coin.exchange,
-        state=initial_state
+        state=initial_state,
+        criteria_ids=coin.criteria_ids,
+        invalidation_ids=coin.invalidation_ids,
     )
     db.add(new_coin)
     db.commit()
@@ -216,6 +226,8 @@ async def add_coin(coin: WatchlistCoinCreate, current_user: models.User = Depend
         "state": new_coin.state,
         "signal_time": new_coin.signal_time,
         "quality_score": new_coin.quality_score,
+        "criteria_ids": new_coin.criteria_ids,
+        "invalidation_ids": new_coin.invalidation_ids,
         "price": ticker["price"],
         "price_change_pct": ticker["price_change_pct"],
         "volume_24h": ticker["volume_24h"],
@@ -254,13 +266,15 @@ async def get_watchlist(current_user: models.User = Depends(auth.get_current_use
 
     results = []
     for coin in coins:
-        ticker = await binance_client.get_ticker_24h(coin.symbol)
+        ticker = await binance_client.get_ticker_24h(coin.symbol, exchange=coin.exchange)
         results.append({
             "symbol": coin.symbol,
             "exchange": coin.exchange,
             "state": coin.state,
             "signal_time": coin.signal_time,
             "quality_score": coin.quality_score,
+            "criteria_ids": coin.criteria_ids or ["gcdw_sar_cloud"],
+            "invalidation_ids": coin.invalidation_ids or ["price_break_high", "new_gcdw_cycle"],
             "price": ticker["price"] if ticker else None,
             "price_change_pct": ticker["price_change_pct"] if ticker else None,
             "volume_24h": ticker["volume_24h"] if ticker else None,
@@ -283,7 +297,7 @@ async def get_coin_details(symbol: str, current_user: models.User = Depends(auth
             models.WatchlistCoin.symbol == symbol
         ).first()
 
-    ticker = await binance_client.get_ticker_24h(symbol)
+    ticker = await binance_client.get_ticker_24h(symbol, exchange=coin.exchange if coin else "Binance Spot")
     if not ticker:
         raise HTTPException(status_code=404, detail=f"Symbol {symbol} not found")
 
@@ -325,7 +339,7 @@ async def get_coin_details(symbol: str, current_user: models.User = Depends(auth
 async def get_coin_candles(symbol: str):
     """Get historical candles with indicator overlays for chart rendering."""
     symbol = symbol.upper()
-    candles = await binance_client.get_klines(symbol, interval="4h", limit=200)
+    candles = await binance_client.get_klines(symbol, interval="4h", limit=200) # Defaults to Spot; mobile can be updated to pass exchange later if needed
     if not candles or len(candles) < 52:
         raise HTTPException(status_code=400, detail="Not enough data")
 
@@ -467,7 +481,7 @@ async def get_ohlc(symbol: str, interval: str = "4h", limit: int = 200):
 
 
 @router.get("/coins/search/{query}", response_model=List[CoinSearchResult])
-async def search_coins(query: str):
-    """Search for coins on Binance."""
-    results = await binance_client.search_symbols(query)
+async def search_coins(query: str, exchange: str = None):
+    """Search for coins on Binance or other exchanges."""
+    results = await binance_client.search_symbols(query, exchange)
     return [CoinSearchResult(**r) for r in results]

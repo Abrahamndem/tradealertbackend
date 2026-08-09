@@ -1,85 +1,118 @@
-from typing import Dict, Optional
+"""
+State Machine — now driven by the criteria/invalidation registry.
+
+Each WatchlistCoin stores which criteria_ids and invalidation_ids it uses.
+The scanner passes those lists into the ScannerState so the engine evaluates
+only the rules the user selected.
+"""
+
+from typing import Dict, List, Optional
 import logging
 from datetime import datetime
 from schemas.schemas import CoinSignalState
+from engine.criteria_registry import CRITERIA_REGISTRY, INVALIDATION_REGISTRY
 
 logger = logging.getLogger("alarttrade.engine")
 
+
 class ScannerState:
-    def __init__(self, symbol: str):
+    def __init__(
+        self,
+        symbol: str,
+        criteria_ids: Optional[List[str]] = None,
+        invalidation_ids: Optional[List[str]] = None,
+    ):
         self.symbol = symbol
         self.state = CoinSignalState.IDLE
         self.last_price = 0.0
         self.previous_high = 0.0
         self.signal_time: Optional[datetime] = None
         self.current_gcdw_color = None
-        
-    def process_new_candle(self,
-                           close_price: float,
-                           high_price: float,
-                           gcdw_color: str,
-                           sar_value: float,
-                           ichimoku_cloud_top: float,
-                           ichimoku_cloud_bottom: float):
+
+        # Which rules this coin uses (defaults to original rules)
+        self.criteria_ids = criteria_ids or ["gcdw_sar_cloud"]
+        self.invalidation_ids = invalidation_ids or ["price_break_high", "new_gcdw_cycle"]
+
+    def _build_state_data(self) -> Dict:
+        """Build the state_data dict that criteria/invalidation classes read."""
+        return {
+            "state": self.state.value,
+            "previous_high": self.previous_high,
+            "current_gcdw_color": self.current_gcdw_color,
+        }
+
+    def _apply_state_data(self, state_data: Dict):
+        """Write back any mutations the criteria made to state_data."""
+        if "previous_high" in state_data:
+            self.previous_high = state_data["previous_high"]
+
+    def process_new_candle(
+        self,
+        close_price: float,
+        high_price: float,
+        gcdw_color: str,
+        sar_value: float,
+        ichimoku_cloud_top: float,
+        ichimoku_cloud_bottom: float,
+    ):
         """
-        Process a new 4H candle through the sequential state machine.
+        Process a new 4H candle through the modular state machine.
         """
         self.last_price = close_price
 
-        # Store previous GCDW color for invalidation check
-        previous_gcdw_color = self.current_gcdw_color
+        # Build shared analysis dict (same shape as analyze_candle_data output)
+        analysis = {
+            "close_price": close_price,
+            "high_price": high_price,
+            "gcdw_color": gcdw_color,
+            "sar_value": sar_value,
+            "ichimoku_cloud_top": ichimoku_cloud_top,
+            "ichimoku_cloud_bottom": ichimoku_cloud_bottom,
+        }
 
-        # Invalidation logic
-        if self.state == CoinSignalState.SIGNAL_ACTIVE:
-            if close_price > self.previous_high:
-                logger.info(f"[{self.symbol}] Invalidation (Condition 1): Price broke previous high.")
+        # ── 1. Check invalidation rules ──
+        state_data = self._build_state_data()
+        invalidated = False
+        for inv_id in self.invalidation_ids:
+            inv_rule = INVALIDATION_REGISTRY.get(inv_id)
+            if inv_rule and inv_rule.should_invalidate(analysis, state_data):
+                logger.info(
+                    f"[{self.symbol}] Invalidated by '{inv_rule.name}' — resetting to IDLE"
+                )
                 self.reset_to_idle()
-                return
-
-            # Condition 2: completely new GCDW cycle starts (previous Green → current Red)
-            if previous_gcdw_color == "Green" and gcdw_color == "Red":
-                logger.info(f"[{self.symbol}] Invalidation (Condition 2): New GCDW cycle formed.")
-                self.reset_to_idle()
-                # Continue processing as it might be a new valid Red setup
+                invalidated = True
+                break
 
         # Update current GCDW color for next iteration
         self.current_gcdw_color = gcdw_color
 
-        # State Machine Transitions
-        if self.state == CoinSignalState.IDLE or self.state == CoinSignalState.WAITING_RED:
-            if gcdw_color == "Red":
-                self.state = CoinSignalState.RED_DETECTED
-                self.previous_high = high_price
-                logger.info(f"[{self.symbol}] State -> RED_DETECTED")
-            else:
-                self.state = CoinSignalState.WAITING_RED
+        # ── 2. Evaluate criteria (cascading to allow same-candle transitions) ──
+        # We iterate the selected criteria; the first one that returns a new state wins.
+        # This supports single criteria or multi-criteria (first match).
+        state_data = self._build_state_data()
+        for crit_id in self.criteria_ids:
+            criteria = CRITERIA_REGISTRY.get(crit_id)
+            if not criteria:
+                continue
 
-        elif self.state == CoinSignalState.RED_DETECTED:
-            # Update highest high during the red phase
-            self.previous_high = max(self.previous_high, high_price)
-            
-            if gcdw_color == "Green":
-                self.state = CoinSignalState.SETUP_PHASE
-                logger.info(f"[{self.symbol}] State -> SETUP_PHASE (Waiting for SAR + Cloud overlap)")
+            new_state_str = criteria.evaluate_setup(analysis, state_data)
+            if new_state_str:
+                try:
+                    new_state = CoinSignalState(new_state_str)
+                except ValueError:
+                    continue
 
-        elif self.state == CoinSignalState.SETUP_PHASE:
-            # Must remain Green. If it goes Red, the setup is broken.
-            if gcdw_color == "Red":
-                self.state = CoinSignalState.RED_DETECTED
-                self.previous_high = high_price
-                logger.info(f"[{self.symbol}] Setup broken, reverted to RED_DETECTED")
-                return
+                if new_state != self.state:
+                    logger.info(f"[{self.symbol}] {self.state.value} → {new_state.value} (criteria: {crit_id})")
+                    self.state = new_state
 
-            # Check overlap: Bearish Parabolic SAR (dots above price) overlapping with Ichimoku Cloud
-            # We assume bearish SAR implies sar_value > close_price
-            # Overlap with cloud means sar_value is between cloud_bottom and cloud_top
-            if sar_value > close_price:
-                if min(ichimoku_cloud_bottom, ichimoku_cloud_top) <= sar_value <= max(ichimoku_cloud_bottom, ichimoku_cloud_top):
-                    self.state = CoinSignalState.SIGNAL_ACTIVE
-                    self.signal_time = datetime.utcnow()
-                    logger.info(f"[{self.symbol}] *** SIGNAL TRIGGERED *** State -> SIGNAL_ACTIVE")
-                    # Quality analysis and push notifications are handled by the scanner engine
-                    # when it detects the state change to SIGNAL_ACTIVE in _process_kline_update
+                    if new_state == CoinSignalState.SIGNAL_ACTIVE:
+                        self.signal_time = datetime.utcnow()
+                        logger.info(f"[{self.symbol}] *** SIGNAL TRIGGERED *** State -> SIGNAL_ACTIVE")
+
+                # Apply any mutations (e.g., previous_high updated by criteria)
+                self._apply_state_data(state_data)
+                break  # First criteria that returns a state wins
 
     def reset_to_idle(self):
         self.state = CoinSignalState.IDLE
