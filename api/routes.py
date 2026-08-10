@@ -350,6 +350,27 @@ async def get_coin_details(symbol: str, current_user: models.User = Depends(auth
     )
 
 
+@router.get("/coins/{symbol}/market-data")
+async def get_coin_market_data(symbol: str, exchange: str = "Binance Spot", db: Session = Depends(get_db)):
+    """Get market cap, FDV, liquidity, volume, and trade count for a coin.
+    
+    Aggregates data from CoinGecko (market cap, FDV) and Binance (liquidity, volume, trades).
+    """
+    symbol = symbol.upper()
+    
+    # Resolve exchange from DB if needed
+    if exchange == "Binance Spot":
+        coin = db.query(models.WatchlistCoin).filter(models.WatchlistCoin.symbol == symbol).first()
+        if coin:
+            exchange = coin.exchange
+
+    data = await binance_client.get_coin_market_data(symbol, exchange=exchange)
+    if not data:
+        raise HTTPException(status_code=404, detail=f"No market data for {symbol}")
+    
+    return data
+
+
 # ─── Charts & Search ───
 
 @router.get("/coins/{symbol}/candles")

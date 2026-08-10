@@ -203,6 +203,85 @@ class BinanceClient:
             logger.error(f"Failed to get recent trades for {symbol} ({exchange}): {e}")
             return []
 
+    async def get_coin_market_data(self, symbol: str, exchange: str = "Binance Spot") -> Optional[Dict]:
+        """Fetch market cap, FDV, and on-chain-like data for the coin details header.
+        
+        Uses CoinGecko free API for market_cap and FDV.
+        Uses Binance order book for liquidity depth.
+        Uses Binance ticker for trade count.
+        """
+        result = {
+            "market_cap": None,
+            "fdv": None,
+            "chain_liquidity": None,
+            "chain_holders": None,
+            "volume_24h": None,
+            "trades_24h": None,
+        }
+
+        # 1. Get ticker data (volume + trades)
+        try:
+            ticker = await self.get_ticker_24h(symbol, exchange=exchange)
+            if ticker:
+                result["volume_24h"] = ticker.get("quote_volume_24h")
+                result["trades_24h"] = ticker.get("trades_24h")
+        except Exception as e:
+            logger.warning(f"Ticker fetch failed for {symbol}: {e}")
+
+        # 2. Get liquidity from order book depth (within 2% of mid)
+        try:
+            book = await self.get_order_book(symbol, limit=100, exchange=exchange)
+            if book and book["bids"] and book["asks"]:
+                mid_price = (book["bids"][0][0] + book["asks"][0][0]) / 2
+                threshold = mid_price * 0.02
+                bid_liq = sum(p * q for p, q in book["bids"] if p >= mid_price - threshold)
+                ask_liq = sum(p * q for p, q in book["asks"] if p <= mid_price + threshold)
+                result["chain_liquidity"] = round(bid_liq + ask_liq, 2)
+        except Exception as e:
+            logger.warning(f"Order book liquidity failed for {symbol}: {e}")
+
+        # 3. Get market cap + FDV from CoinGecko (free, no key needed)
+        try:
+            # CoinGecko uses lowercase IDs; try symbol lowercase as the id
+            cg_url = "https://api.coingecko.com/api/v3/simple/price"
+            cg_params = {
+                "ids": symbol.lower(),
+                "vs_currencies": "usd",
+                "include_market_cap": "true",
+                "include_24hr_vol": "true",
+            }
+            resp = await self._client.get(cg_url, params=cg_params)
+            if resp.status_code == 200:
+                data = resp.json()
+                coin_data = data.get(symbol.lower(), {})
+                if coin_data:
+                    result["market_cap"] = coin_data.get("usd_market_cap")
+                    # CoinGecko simple/price doesn't return FDV directly,
+                    # so try the coins/markets endpoint
+            
+            # If simple/price didn't work, try search by symbol
+            if not result["market_cap"]:
+                cg_search_url = "https://api.coingecko.com/api/v3/coins/markets"
+                cg_search_params = {
+                    "vs_currency": "usd",
+                    "symbols": symbol.lower(),
+                    "order": "market_cap_desc",
+                    "per_page": 1,
+                    "page": 1,
+                }
+                resp2 = await self._client.get(cg_search_url, params=cg_search_params)
+                if resp2.status_code == 200:
+                    markets = resp2.json()
+                    if markets and len(markets) > 0:
+                        coin = markets[0]
+                        result["market_cap"] = coin.get("market_cap")
+                        result["fdv"] = coin.get("fully_diluted_valuation")
+        except Exception as e:
+            logger.warning(f"CoinGecko fetch failed for {symbol}: {e}")
+
+        return result
+
+
     async def search_symbols(self, query: str, exchange: str = None) -> List[Dict]:
         """Search for trading pairs matching query."""
         url = f"{self.base_url}/api/v3/exchangeInfo"
