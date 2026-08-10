@@ -8,6 +8,17 @@ from engine.binance_client import binance_client
 logger = logging.getLogger("alarttrade.engine.quality")
 
 
+def format_large_number(num: float) -> str:
+    """Format large numbers with commas or K/M/B suffixes."""
+    if num >= 1_000_000_000:
+        return f"{num / 1_000_000_000:.2f}B"
+    elif num >= 1_000_000:
+        return f"{num / 1_000_000:.2f}M"
+    elif num >= 1_000:
+        return f"{num / 1_000:.2f}K"
+    else:
+        return f"{num:,.2f}"
+
 async def run_quality_analysis(symbol: str, exchange: str = "Binance Spot") -> Dict:
     """Execute all quality checks for a given coin.
 
@@ -70,7 +81,7 @@ async def _check_volume(symbol: str, exchange: str = "Binance Spot") -> Dict:
             vol = ticker["quote_volume_24h"]
             # Consider high volume if > $10M in 24h
             passed = vol > 10_000_000
-            detail = f"${vol:,.0f} USDT (24h)"
+            detail = f"${format_large_number(vol)} USDT (24h)"
             return {
                 "name": "Trading Volume",
                 "description": "24h trading volume vs $10M threshold",
@@ -111,7 +122,7 @@ async def _check_liquidity(symbol: str, exchange: str = "Binance Spot") -> Dict:
             total_liq = bid_liquidity + ask_liquidity
 
             passed = total_liq > 500_000  # > $500k within 2%
-            detail = f"${total_liq:,.0f} within 2% of mid"
+            detail = f"${format_large_number(total_liq)} within 2% of mid"
             return {
                 "name": "Liquidity Depth",
                 "description": "Order book depth within 2% of mid price",
@@ -175,7 +186,7 @@ async def _check_open_interest(symbol: str) -> Dict:
         if oi:
             oi_value = oi["open_interest"]
             passed = oi_value > 0  # Basic check — OI exists
-            detail = f"{oi_value:,.2f} contracts"
+            detail = f"{format_large_number(oi_value)} contracts"
             return {
                 "name": "Open Interest",
                 "description": "Derivatives open interest (higher = more conviction)",
@@ -365,13 +376,13 @@ async def _check_whale_accumulation(symbol: str, exchange: str = "Binance Spot")
                 volume = ticker["quote_volume_24h"]
                 if volume > 50_000_000:
                     passed = True
-                    detail = f"High volume (${volume:,.0f}) suggests potential institutional interest"
+                    detail = f"High volume (${format_large_number(volume)}) suggests potential institutional interest"
                 elif volume > 10_000_000:
                     passed = True
-                    detail = f"Moderate volume (${volume:,.0f})"
+                    detail = f"Moderate volume (${format_large_number(volume)})"
                 else:
                     passed = False
-                    detail = f"Low volume (${volume:,.0f}) - limited institutional interest"
+                    detail = f"Low volume (${format_large_number(volume)}) - limited institutional interest"
                 return {
                     "name": "Whale Activity",
                     "description": "Large transaction analysis (proxy via volume)",
