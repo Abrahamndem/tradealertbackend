@@ -66,8 +66,10 @@ class WatchlistCoinResponse(WatchlistCoinBase):
     price: Optional[float] = None
     price_change_pct: Optional[float] = None
     volume_24h: Optional[float] = None
+    quote_volume_24h: Optional[float] = None
     high_24h: Optional[float] = None
     low_24h: Optional[float] = None
+    trades_24h: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -105,8 +107,10 @@ class CoinDetailsResponse(BaseModel):
     price: Optional[float] = None
     price_change_pct: Optional[float] = None
     volume_24h: Optional[float] = None
+    quote_volume_24h: Optional[float] = None
     high_24h: Optional[float] = None
     low_24h: Optional[float] = None
+    trades_24h: Optional[int] = None
     quality_report: Optional[QualityReportResponse] = None
 
     class Config:

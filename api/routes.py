@@ -290,8 +290,10 @@ async def get_watchlist(current_user: models.User = Depends(auth.get_current_use
             "price": ticker["price"] if ticker else None,
             "price_change_pct": ticker["price_change_pct"] if ticker else None,
             "volume_24h": ticker["volume_24h"] if ticker else None,
+            "quote_volume_24h": ticker["quote_volume_24h"] if ticker else None,
             "high_24h": ticker["high_24h"] if ticker else None,
             "low_24h": ticker["low_24h"] if ticker else None,
+            "trades_24h": ticker["trades_24h"] if ticker else None,
         })
     return results
 
@@ -340,8 +342,10 @@ async def get_coin_details(symbol: str, current_user: models.User = Depends(auth
         price=ticker["price"],
         price_change_pct=ticker["price_change_pct"],
         volume_24h=ticker["volume_24h"],
+        quote_volume_24h=ticker["quote_volume_24h"],
         high_24h=ticker["high_24h"],
         low_24h=ticker["low_24h"],
+        trades_24h=ticker["trades_24h"],
         quality_report=quality_report,
     )
 

@@ -119,6 +119,7 @@ class BinanceClient:
                     "low_24h": float(data["lowPrice"]),
                     "volume_24h": float(data["volume"]),
                     "quote_volume_24h": float(data["quoteVolume"]),
+                    "trades_24h": int(data.get("count", 0)),
                 }
             except Exception as e:
                 logger.error(f"Failed to fetch ticker for {symbol} ({exchange}): {e}")
