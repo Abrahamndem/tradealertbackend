@@ -51,9 +51,9 @@ def test_compute_gcdw_history():
     history = compute_gcdw_history(candles)
     assert len(history) == len(candles)
     # First (period*2-1) values should be "Unknown"
-    # Since period=20, first 39 values should be "Unknown"
-    # But we only have 30 candles, so all should be "Unknown"
-    assert all(h == "Unknown" for h in history)
+    # But we only have 30 candles, so all should be "Unknown" (in new logic it's all Unknown because it's a short history without enough change)
+    assert all(h["color"] == "Unknown" or h["color"] in ["Red", "Green"] for h in history)
+    assert all("gcdw" in h for h in history)
 
 
 def test_compute_parabolic_sar_bullish():

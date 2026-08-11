@@ -54,17 +54,43 @@ def compute_gcdw(candles: List[Dict], length: int = 144, poles: int = 4) -> Opti
         return "Unknown"
 
 
-def compute_gcdw_history(candles: List[Dict], period: int = 20) -> List[str]:
-    """Compute GCDW color for each candle in the series."""
+def compute_gcdw_history(candles: List[Dict], length: int = 144, poles: int = 4) -> List[Dict]:
+    """Compute GCDW color and value for each candle in the series."""
     results = []
+    
+    if not candles:
+        return results
+
+    beta = (1 - math.cos(4 * math.asin(1.0) / length)) / (math.pow(1.414, 2 / poles) - 1)
+    alpha = -beta + math.sqrt(beta * beta + 2 * beta)
+
+    def f_filt(a, s, prev):
+        return a * s + (1 - a) * prev
+
+    f1 = f2 = f3 = f4 = None
+    prev_f4 = None
+
     for i in range(len(candles)):
-        if i < period * 2 - 1:
-            results.append("Unknown")
+        src = candles[i]["close"]
+        if i == 0:
+            f1 = f2 = f3 = f4 = prev_f4 = src
+            results.append({"gcdw": f4, "color": "Unknown"})
             continue
 
-        subset = candles[: i + 1]
-        color = compute_gcdw(subset, period)
-        results.append(color or "Unknown")
+        prev_f4 = f4
+        f1 = f_filt(alpha, src, f1)
+        f2 = f_filt(alpha, f1, f2)
+        f3 = f_filt(alpha, f2, f3)
+        f4 = f_filt(alpha, f3, f4)
+
+        if f4 > prev_f4:
+            color = "Green"
+        elif f4 < prev_f4:
+            color = "Red"
+        else:
+            color = "Unknown"
+            
+        results.append({"gcdw": f4, "color": color})
 
     return results
 
