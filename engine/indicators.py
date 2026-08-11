@@ -11,28 +11,47 @@ logger = logging.getLogger("alarttrade.engine.indicators")
 #  GCDW (Green-Candle-Down-Wick) Indicator
 # ─────────────────────────────────────────────────────
 
-def compute_gcdw(candles: List[Dict], period: int = 20) -> Optional[str]:
-    """Compute GCDW (Green-Candle-Down-Wick) indicator state.
+def compute_gcdw(candles: List[Dict], length: int = 144, poles: int = 4) -> Optional[str]:
+    """Compute GCDW (Gaussian Channel Middle Line) state.
 
-    Uses a Moving Average-based crossover on 4H candle data.
-    Returns 'Red' or 'Green' based on the MA crossover state.
-
-    The GCDW is determined by comparing a fast MA (period) against a slow MA (period*2).
-    - Green: Fast MA > Slow MA (bullish crossover)
-    - Red: Fast MA <= Slow MA (bearish crossover)
+    Uses a 4-pole Gaussian filter on 4H candle data.
+    Returns 'Red' or 'Green' based on the filter slope.
+    - Green: filt > filt[1]
+    - Red: filt < filt[1]
     """
-    if len(candles) < period * 2:
+    if len(candles) < 2:
         return None
 
-    closes = [c["close"] for c in candles]
+    beta = (1 - math.cos(4 * math.asin(1.0) / length)) / (math.pow(1.414, 2 / poles) - 1)
+    alpha = -beta + math.sqrt(beta * beta + 2 * beta)
 
-    fast_ma = sum(closes[-period:]) / period
-    slow_ma = sum(closes[-period * 2:]) / (period * 2)
+    def f_filt(a, s, prev):
+        return a * s + (1 - a) * prev
 
-    if fast_ma > slow_ma:
+    f1 = f2 = f3 = f4 = None
+    prev_f4 = None
+
+    for i in range(len(candles)):
+        src = candles[i]["close"]
+        if i == 0:
+            f1 = f2 = f3 = f4 = prev_f4 = src
+            continue
+
+        prev_f4 = f4
+        f1 = f_filt(alpha, src, f1)
+        f2 = f_filt(alpha, f1, f2)
+        f3 = f_filt(alpha, f2, f3)
+        f4 = f_filt(alpha, f3, f4)
+
+    if f4 is None or prev_f4 is None:
+        return None
+
+    if f4 > prev_f4:
         return "Green"
-    else:
+    elif f4 < prev_f4:
         return "Red"
+    else:
+        return "Unknown"
 
 
 def compute_gcdw_history(candles: List[Dict], period: int = 20) -> List[str]:
@@ -181,6 +200,18 @@ def compute_ichimoku(
 
 
 # ─────────────────────────────────────────────────────
+#  Simple Moving Average
+# ─────────────────────────────────────────────────────
+
+def compute_sma(candles: List[Dict], period: int = 25) -> Optional[float]:
+    """Compute Simple Moving Average."""
+    if len(candles) < period:
+        return None
+    closes = [c["close"] for c in candles[-period:]]
+    return sum(closes) / period
+
+
+# ─────────────────────────────────────────────────────
 #  Combined Analysis
 # ─────────────────────────────────────────────────────
 
@@ -191,6 +222,7 @@ def analyze_candle_data(candles: List[Dict]) -> Dict:
     - gcdw_color: 'Red' | 'Green' | None
     - sar_value: float
     - sar_is_bearish: bool
+    - sma_25: float
     - ichimoku_cloud_top: float
     - ichimoku_cloud_bottom: float
     - sar_cloud_overlap: bool
@@ -203,6 +235,7 @@ def analyze_candle_data(candles: List[Dict]) -> Dict:
     gcdw_color = compute_gcdw(candles)
     sar_data = compute_parabolic_sar(candles)
     ichimoku_data = compute_ichimoku(candles)
+    sma_25 = compute_sma(candles, 25)
 
     latest_sar = sar_data[-1] if sar_data else {"sar": 0, "is_bearish": False}
     latest_ichimoku = ichimoku_data[-1] if ichimoku_data else {}
@@ -222,6 +255,7 @@ def analyze_candle_data(candles: List[Dict]) -> Dict:
         "gcdw_color": gcdw_color,
         "sar_value": sar_value,
         "sar_is_bearish": is_bearish_sar,
+        "sma_25": sma_25 or 0.0,
         "ichimoku_cloud_top": cloud_top,
         "ichimoku_cloud_bottom": cloud_bottom,
         "sar_cloud_overlap": sar_cloud_overlap,

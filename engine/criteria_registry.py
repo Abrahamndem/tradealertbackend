@@ -228,22 +228,115 @@ class NewGcdwCycleInvalidation(BaseInvalidation):
         return False
 
 
+class TimeExpireInvalidation(BaseInvalidation):
+    """Invalidate after 30 minutes if only Criteria 2 is active."""
+
+    @property
+    def id(self) -> str:
+        return "time_expire_30m"
+
+    @property
+    def name(self) -> str:
+        return "30 Minute Expiration"
+
+    @property
+    def description(self) -> str:
+        return "Signal expires 30 minutes after triggering (Criteria 2 isolated mode)."
+
+    def should_invalidate(self, analysis: Dict, state_data: Dict) -> bool:
+        current_state = state_data.get("state")
+        signal_time = state_data.get("signal_time")
+        criteria_ids = state_data.get("criteria_ids", [])
+        
+        # Only apply if ONLY gcdw_bearish_trigger is selected
+        if "gcdw_bearish_trigger" in criteria_ids and len(criteria_ids) == 1:
+            if current_state == "SIGNAL_ACTIVE" and signal_time:
+                from datetime import datetime, timezone
+                # handle timezone awareness
+                now = datetime.utcnow()
+                sig_time = signal_time
+                if sig_time.tzinfo is not None:
+                    now = now.replace(tzinfo=timezone.utc)
+                if (now - sig_time).total_seconds() >= 30 * 60:
+                    logger.info("TimeExpireInvalidation: 30 minutes passed since signal triggered")
+                    return True
+        return False
+
+
+class GcdwBearishTriggerCriteria(BaseCriteria):
+    """
+    4H GCDW Bearish Trigger Strategy (Gaussian Channel + PSAR + 25 SMA)
+    
+    1. GCDW forms and turns green.
+    2. After GCDW becomes green, wait for the first 4-hour candle that breaks and closes with both:
+        * Bearish Parabolic SAR
+        * Close below 25 SMA
+    3. Triggers signal active on that candle close.
+    """
+
+    @property
+    def id(self) -> str:
+        return "gcdw_bearish_trigger"
+
+    @property
+    def name(self) -> str:
+        return "4H Bearish Trigger (GCDW + SAR + 25 SMA)"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Triggers when GCDW turns Green, followed by a 4H candle breaking and "
+            "closing below the 25 SMA with Bearish Parabolic SAR."
+        )
+
+    def evaluate_setup(self, analysis: Dict, state_data: Dict) -> Optional[str]:
+        current_state = state_data["state"]
+        gcdw_color = analysis.get("gcdw_color")
+        sar_is_bearish = analysis.get("sar_is_bearish", False)
+        close_price = analysis.get("close_price", 0)
+        sma_25 = analysis.get("sma_25", 0)
+
+        # IDLE / WAITING_GREEN → GREEN_DETECTED (Wait for GCDW to form and turn green)
+        if current_state in ["IDLE", "WAITING_RED", "RED_DETECTED"]:
+            if gcdw_color == "Green":
+                logger.info("Criteria2: GCDW turned Green. Entering SETUP_PHASE.")
+                return "SETUP_PHASE"
+
+        # SETUP_PHASE → WAIT FOR FIRST CANDLE TO BREAK AND CLOSE WITH BEARISH SAR & BELOW 25 SMA
+        if current_state == "SETUP_PHASE":
+            if sar_is_bearish and sma_25 > 0:
+                if close_price < sma_25:
+                    logger.info(f"Criteria2: Bearish SAR and Close ({close_price}) < 25 SMA ({sma_25}). SIGNAL ACTIVE.")
+                    return "SIGNAL_ACTIVE"
+
+        return current_state
+
+    def get_initial_state(self, analysis: Dict) -> str:
+        gcdw_color = analysis.get("gcdw_color")
+        if gcdw_color == "Green":
+            return "SETUP_PHASE"
+        return "IDLE"
+
 # ────────────────────────────────────────────
 #  Registries (add new rules here)
 # ────────────────────────────────────────────
 
 # Instantiate all available rules
 _gcdw_sar_cloud = GcdwSarCloudCriteria()
+_gcdw_bearish_trigger = GcdwBearishTriggerCriteria()
 _price_break_high = PriceBreakHighInvalidation()
 _new_gcdw_cycle = NewGcdwCycleInvalidation()
+_time_expire = TimeExpireInvalidation()
 
 CRITERIA_REGISTRY: Dict[str, BaseCriteria] = {
     _gcdw_sar_cloud.id: _gcdw_sar_cloud,
+    _gcdw_bearish_trigger.id: _gcdw_bearish_trigger,
 }
 
 INVALIDATION_REGISTRY: Dict[str, BaseInvalidation] = {
     _price_break_high.id: _price_break_high,
     _new_gcdw_cycle.id: _new_gcdw_cycle,
+    _time_expire.id: _time_expire,
 }
 
 

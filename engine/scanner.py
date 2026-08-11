@@ -274,6 +274,8 @@ class TradingScannerEngine:
                 high_price=analysis["high_price"],
                 gcdw_color=analysis["gcdw_color"],
                 sar_value=analysis["sar_value"],
+                sar_is_bearish=analysis["sar_is_bearish"],
+                sma_25=analysis["sma_25"],
                 ichimoku_cloud_top=analysis["ichimoku_cloud_top"],
                 ichimoku_cloud_bottom=analysis["ichimoku_cloud_bottom"],
             )

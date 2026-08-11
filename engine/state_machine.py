@@ -40,6 +40,8 @@ class ScannerState:
             "state": self.state.value,
             "previous_high": self.previous_high,
             "current_gcdw_color": self.current_gcdw_color,
+            "signal_time": self.signal_time,
+            "criteria_ids": self.criteria_ids,
         }
 
     def _apply_state_data(self, state_data: Dict):
@@ -53,6 +55,8 @@ class ScannerState:
         high_price: float,
         gcdw_color: str,
         sar_value: float,
+        sar_is_bearish: bool,
+        sma_25: float,
         ichimoku_cloud_top: float,
         ichimoku_cloud_bottom: float,
     ):
@@ -67,6 +71,8 @@ class ScannerState:
             "high_price": high_price,
             "gcdw_color": gcdw_color,
             "sar_value": sar_value,
+            "sar_is_bearish": sar_is_bearish,
+            "sma_25": sma_25,
             "ichimoku_cloud_top": ichimoku_cloud_top,
             "ichimoku_cloud_bottom": ichimoku_cloud_bottom,
         }
