@@ -449,6 +449,8 @@ class OhlcResponse(BaseModel):
     ichi_leading_span_a: float | None = None
     ichi_leading_span_b: float | None = None
     ichi_lagging_span: float | None = None
+    gcdw: float | None = None
+    sma_25: float | None = None
 
 
 @router.get("/ohlc/{symbol}", response_model=List[OhlcResponse])
@@ -503,6 +505,16 @@ async def get_ohlc(symbol: str, interval: str = "4h", limit: int = 200, exchange
     df["psar_up"] = psar.psar_up()   # bullish (dots below)
     df["psar_down"]= psar.psar_down()# bearish (dots above)
 
+    # 25 SMA (Criteria 2)
+    df["sma_25"]  = ta.trend.sma_indicator(df["close"], window=25)
+
+    # GCDW Gaussian Channel (Criteria 2)
+    from engine.indicators import compute_gcdw_history
+    gcdw_data = compute_gcdw_history(klines)
+    # gcdw_data is a list of dicts: {"time": ..., "gcdw": ...}
+    # map it back to df
+    df["gcdw"] = [d["gcdw"] for d in gcdw_data]
+
     # Ichimoku Cloud (default 9,26,52,26)
     ichimoku = ta.trend.IchimokuIndicator(high=df["high"], low=df["low"], window1=9, window2=26, window3=52, visual=False)
     df["ichi_conversion_line"]   = ichimoku.ichimoku_conversion_line()
@@ -538,6 +550,8 @@ async def get_ohlc(symbol: str, interval: str = "4h", limit: int = 200, exchange
             ichi_leading_span_a=float(row["ichi_leading_span_a"]) if not pd.isna(row["ichi_leading_span_a"]) else None,
             ichi_leading_span_b=float(row["ichi_leading_span_b"]) if not pd.isna(row["ichi_leading_span_b"]) else None,
             ichi_lagging_span=float(row["ichi_lagging_span"]) if not pd.isna(row["ichi_lagging_span"]) else None,
+            gcdw=float(row["gcdw"]) if not pd.isna(row["gcdw"]) else None,
+            sma_25=float(row["sma_25"]) if not pd.isna(row["sma_25"]) else None,
         ))
     return out
 
